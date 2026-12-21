@@ -36,15 +36,15 @@ def test_ulaw_codec_roundtrip_and_rms():
 
 
 def test_incoming_uses_media_stream_for_twilio_and_gather_for_web(client):
-    # Real Twilio PSTN CallSid -> 1-hop <Connect><Stream>
-    r_pstn = client.post("/twilio/incoming", data={"CallSid": "CA999999999"})
+    # Explicit ?mode=stream -> 1-hop <Connect><Stream>
+    r_pstn = client.post("/twilio/incoming?mode=stream", data={"CallSid": "CA999999999"})
     assert r_pstn.status_code == 200
     assert "<Connect" in r_pstn.text
     assert "<Stream" in r_pstn.text
     assert "/twilio/stream" in r_pstn.text
     assert "/twilio/stream_ended" in r_pstn.text
 
-    # Web Simulator (CA_WEB_*) -> classic <Gather> preserved untouched
+    # Default / Web Simulator (CA_WEB_*) -> classic <Gather> preserved untouched
     r_web = client.post("/twilio/incoming", data={"CallSid": "CA_WEB_TEST1"})
     assert r_web.status_code == 200
     assert "<Gather" in r_web.text

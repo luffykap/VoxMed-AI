@@ -114,14 +114,14 @@ async def twilio_incoming(request: Request):
     form_data = await request.form()
     call_sid = form_data.get("CallSid") or request.query_params.get("CallSid", "")
     ua = (request.headers.get("user-agent") or "").lower()
-    use_gather = (
-        call_sid.startswith("CA_WEB_")
-        or request.query_params.get("mode", "").lower() == "gather"
-        or os.getenv("TWILIO_MEDIA_STREAMS", "true").lower() == "false"
-        or "signalwire" in ua
+    mode = request.query_params.get("mode", "").lower()
+    use_stream = (
+        not call_sid.startswith("CA_WEB_")
+        and "signalwire" not in ua
+        and (mode == "stream" or (mode != "gather" and os.getenv("TWILIO_MEDIA_STREAMS", "false").lower() == "true"))
     )
 
-    if not use_gather:
+    if use_stream:
         from api.twilio_stream import build_stream_connect_twiml
         logger.info("Incoming Twilio call (1-hop Media Streams) | CallSid=%s", call_sid)
         twiml = build_stream_connect_twiml(request, call_sid)

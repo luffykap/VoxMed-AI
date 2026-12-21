@@ -1,0 +1,146 @@
+"""
+tests/test_bolna.py
+-------------------
+Tests for the OpenAI-compatible Bolna AI Custom LLM endpoint (/v1/models and /v1/chat/completions).
+"""
+import json
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.server import app
+from api import bolna_routes
+
+
+@pytest.fixture(autouse=True)
+def clear_bolna_sessions():
+    bolna_routes._bolna_sessions.clear()
+    yield
+    bolna_routes._bolna_sessions.clear()
+
+
+@pytest.fixture
+def client():
+    return TestClient(app, raise_server_exceptions=True)
+
+
+def _parse_sse(raw_text: str) -> tuple[str, bool]:
+    """Reassemble assistant text from OpenAI SSE stream and verify [DONE] terminator."""
+    chunks = []
+    saw_done = False
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        payload = line[6:].strip()
+        if payload == "[DONE]":
+            saw_done = True
+            break
+        obj = json.loads(payload)
+        assert obj["object"] == "chat.completion.chunk"
+        delta = obj["choices"][0]["delta"]
+        if "content" in delta:
+            chunks.append(delta["content"])
+    return "".join(chunks), saw_done
+
+
+def test_v1_models_endpoint(client):
+    r = client.get("/v1/models")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["object"] == "list"
+    assert any(m["id"] == "voxmed-ai" for m in data["data"])
+
+
+def test_bolna_sse_streaming_and_multiturn_session_tracking(client):
+    # Turn 1: Bolna sends greeting test / hospital choice with stream=true
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": "You are VoxMed AI."},
+                {"role": "assistant", "content": "Welcome to VoxMed AI! Which hospital?"},
+                {"role": "user", "content": "Manipal Hospital"},
+            ],
+        },
+    )
+    assert r1.status_code == 200
+    assert "text/event-stream" in r1.headers["content-type"]
+    reply1, saw_done1 = _parse_sse(r1.text)
+    assert saw_done1 is True
+    assert "Manipal Hospital" in reply1
+
+    # Turn 2: Bolna sends growing messages[] WITHOUT any explicit call_id header -> must match session!
+    async def fake_process(self, text: str) -> str:
+        assert self.hospital_name == "Manipal Hospital"
+        return f"Checked {self.hospital_name}: Dr. Joshi is free tomorrow at 10 AM for '{text}'."
+
+    with patch.object(bolna_routes.ConversationOrchestrator, "process", new=fake_process):
+        r2 = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "voxmed-ai",
+                "stream": True,
+                "messages": [
+                    {"role": "system", "content": "You are VoxMed AI."},
+                    {"role": "assistant", "content": "Welcome to VoxMed AI! Which hospital?"},
+                    {"role": "user", "content": "Manipal Hospital"},
+                    {"role": "assistant", "content": reply1},
+                    {"role": "user", "content": "I have chest pain"},
+                ],
+            },
+        )
+    assert r2.status_code == 200
+    reply2, saw_done2 = _parse_sse(r2.text)
+    assert saw_done2 is True
+    assert "Manipal Hospital" in reply2
+    assert "Dr. Joshi" in reply2
+
+
+def test_bolna_hindi_and_emergency_detection(client):
+    # Hindi symptom before naming hospital -> asks hospital in Hindi, then remembers symptom!
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_hi_1",
+            "messages": [{"role": "user", "content": "मुझे बुखार है"}],
+        },
+    )
+    assert r1.status_code == 200
+    reply1 = r1.json()["choices"][0]["message"]["content"]
+    assert "अपोलो" in reply1
+
+    # Emergency short-circuit
+    r_em = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_em_1",
+            "messages": [{"role": "user", "content": "This is a heart attack emergency"}],
+        },
+    )
+    assert r_em.status_code == 200
+    assert "112" in r_em.json()["choices"][0]["message"]["content"]
+
+
+def test_bolna_bearer_auth_when_configured(client, monkeypatch):
+    monkeypatch.setenv("BOLNA_API_KEY", "super-secret-bolna-key")
+    r_bad = client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer wrong-key"},
+        json={"model": "voxmed-ai", "messages": [{"role": "user", "content": "hello"}]},
+    )
+    assert r_bad.status_code == 401
+
+    r_ok = client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer super-secret-bolna-key"},
+        json={"model": "voxmed-ai", "messages": [{"role": "user", "content": "hello"}]},
+    )
+    assert r_ok.status_code == 200

@@ -27,6 +27,7 @@ import secrets
 from pathlib import Path
 from api.twilio_routes import router as twilio_router
 from api.twilio_stream import router as twilio_stream_router
+from api.bolna_routes import router as bolna_router
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status, Body
 from fastapi.middleware.cors import CORSMiddleware
@@ -82,9 +83,10 @@ if "localhost" not in config.PUBLIC_BASE_URL:
     _allowed_origins.append("http://localhost:8000")
 
 
-# Include Twilio Webhooks + 1-hop Bidirectional Media Streams WebSocket
+# Include Twilio Webhooks + Media Streams + Bolna Custom LLM (/v1/chat/completions)
 app.include_router(twilio_router)
 app.include_router(twilio_stream_router)
+app.include_router(bolna_router)
 
 # Setup CORS
 
