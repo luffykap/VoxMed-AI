@@ -104,10 +104,29 @@ def _resolve_initial_choice(digits: str, speech: str) -> str:
 
 @router.api_route("/twilio/incoming", methods=["GET", "POST", "HEAD"])
 async def twilio_incoming(request: Request):
-    """Webhook triggered when a new call connects."""
+    """Webhook triggered when a new call connects.
+
+    Uses 1-hop Twilio Bidirectional Media Streams (<Connect><Stream>) by default
+    for real Twilio PSTN calls so multi-turn conversations never hit Twilio Trial's
+    TwiML redirect hop limit. Preserves classic <Gather> TwiML for the web simulator
+    (CA_WEB_*), SignalWire, or explicit ?mode=gather requests.
+    """
     form_data = await request.form()
     call_sid = form_data.get("CallSid") or request.query_params.get("CallSid", "")
-    
+    ua = (request.headers.get("user-agent") or "").lower()
+    use_gather = (
+        call_sid.startswith("CA_WEB_")
+        or request.query_params.get("mode", "").lower() == "gather"
+        or os.getenv("TWILIO_MEDIA_STREAMS", "true").lower() == "false"
+        or "signalwire" in ua
+    )
+
+    if not use_gather:
+        from api.twilio_stream import build_stream_connect_twiml
+        logger.info("Incoming Twilio call (1-hop Media Streams) | CallSid=%s", call_sid)
+        twiml = build_stream_connect_twiml(request, call_sid)
+        return HTMLResponse(content=twiml, media_type="application/xml")
+
     emergency_prompt = (
         "Welcome to VoxMed AI. If this is a medical emergency, press 0 or say emergency to connect "
         "directly with our human receptionist."
