@@ -221,7 +221,7 @@ async def transcribe_pcm_groq(
 # ── Text-to-Speech: gTTS + PyAV 8 kHz mu-law (Zero system ffmpeg needed!) ────
 
 def _mp3_bytes_to_ulaw_8khz(mp3_bytes: bytes) -> bytes:
-    """Decode MP3 bytes into 8 kHz mono G.711 mu-law using self-contained PyAV."""
+    """Decode MP3 bytes into 8 kHz mono G.711 mu-law using self-contained PyAV (exact sample slice)."""
     import av
 
     container = av.open(io.BytesIO(mp3_bytes), format="mp3")
@@ -229,9 +229,9 @@ def _mp3_bytes_to_ulaw_8khz(mp3_bytes: bytes) -> bytes:
     pcm = bytearray()
     for frame in container.decode(audio=0):
         for rframe in resampler.resample(frame):
-            pcm.extend(bytes(rframe.planes[0]))
+            pcm.extend(bytes(rframe.planes[0])[: rframe.samples * 2])
     for rframe in resampler.resample(None):
-        pcm.extend(bytes(rframe.planes[0]))
+        pcm.extend(bytes(rframe.planes[0])[: rframe.samples * 2])
     container.close()
     return pcm16_to_ulaw(bytes(pcm))
 
@@ -311,6 +311,7 @@ async def twilio_stream_ended(request: Request):
     """Invoked by Twilio after <Connect><Stream> closes (handles Emergency <Dial> or clean <Hangup>)."""
     form_data = await request.form()
     call_sid = form_data.get("CallSid") or request.query_params.get("CallSid", "")
+    logger.info("MediaStream stream_ended | CallSid=%s | form=%s", call_sid, dict(form_data))
     response = VoiceResponse()
 
     if call_sid in emergency_transfer_calls:
@@ -685,7 +686,10 @@ class _StreamCallSession:
 @router.websocket("/twilio/stream")
 async def twilio_media_stream_ws(websocket: WebSocket):
     """Bidirectional Twilio Media Streams WebSocket endpoint (1 hop for unlimited turns)."""
-    await websocket.accept()
+    subprotocols = websocket.scope.get("subprotocols") or []
+    chosen_subprotocol = subprotocols[0] if subprotocols else None
+    logger.info("MediaStream WS upgrade | requested_subprotocols=%s | chosen=%s", subprotocols, chosen_subprotocol)
+    await websocket.accept(subprotocol=chosen_subprotocol)
     session = _StreamCallSession(websocket)
     try:
         while True:

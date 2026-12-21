@@ -75,7 +75,7 @@ def test_websocket_full_multiturn_and_emergency_transfer(client):
         patch.object(twilio_stream, "transcribe_pcm_groq", side_effect=fake_stt),
         patch.object(twilio_stream.ConversationOrchestrator, "process", new=fake_process),
     ):
-        with client.websocket_connect("/twilio/stream") as ws:
+        with client.websocket_connect("/twilio/stream", subprotocols=["audio.twilio.com"]) as ws:
             ws.send_json({"event": "connected", "protocol": "Call", "version": "1.0.0"})
             ws.send_json({
                 "event": "start",
