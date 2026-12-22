@@ -310,4 +310,39 @@ def test_bolna_dtmf_keypad_language_hospital_and_emergency(client):
     assert r0.json()["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "transfer_call"
 
 
+def test_bolna_language_stays_locked_on_dates_times_and_whisper_script(client):
+    # Turn 1: Caller picks English
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={"model": "voxmed-ai", "stream": False, "call_id": "bolna_lock_en", "messages": [{"role": "user", "content": "English"}]},
+    )
+    assert r1.status_code == 200
+    # Turn 2: Caller picks Apollo Hospital
+    r2 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai", "stream": False, "call_id": "bolna_lock_en",
+            "messages": [{"role": "user", "content": "English"}, {"role": "assistant", "content": r1.json()["choices"][0]["message"]["content"]}, {"role": "user", "content": "Apollo Hospital"}],
+        },
+    )
+    assert r2.status_code == 200
+
+    # Turn 3: Caller says "December 2 at 3 PM" (contains "2" and "3"!) and Turn 4 Whisper outputs Devanagari "कपिल"
+    seen_langs = []
+    async def spy_process(self, text: str) -> str:
+        seen_langs.append(self.memory.language)
+        return "Got it."
+
+    with patch.object(bolna_routes.ConversationOrchestrator, "process", new=spy_process):
+        for utterance in ("Tomorrow at 2 PM or 3 PM", "24 दिसंबर", "two o'clock"):
+            r = client.post(
+                "/v1/chat/completions",
+                json={"model": "voxmed-ai", "stream": False, "call_id": "bolna_lock_en", "messages": [{"role": "user", "content": utterance}]},
+            )
+            assert r.status_code == 200
+
+    assert seen_langs == ["English", "English", "English"]
+
+
+
 

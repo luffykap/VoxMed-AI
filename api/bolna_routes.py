@@ -100,11 +100,41 @@ def _cleanup_expired_sessions() -> None:
         _bolna_sessions.pop(k, None)
 
 
-def _detect_language(text: str, current_lang: str, current_code: str) -> tuple[str, str]:
-    """Detect Indian language from native Unicode script, keypad digit, or explicit language name."""
+_EXPLICIT_LANG_SWITCH = re.compile(
+    r"\b(?:speak|talk|switch|change(?:\s+language)?|reply|respond)\s+(?:in|to)\s+(english|hindi|kannada|telugu)\b"
+    r"|\b(hindi\s+mein|kannada\s+alli|telugu\s+lo)\b",
+    re.IGNORECASE,
+)
+
+
+def _detect_language(text: str, current_lang: str, current_code: str, allow_digits_and_script: bool = True) -> tuple[str, str]:
+    """Detect Indian language during Stage 1 (digits/script/name), or ONLY on explicit switch mid-call.
+
+    Never lets dates/times like '2 PM', '3 o'clock', or accidental Whisper Devanagari
+    transcriptions hijack an already-chosen English/Kannada/Telugu call!
+    """
     if not text:
         return current_lang, current_code
-    # Native Unicode script ranges
+
+    lo = text.lower().strip()
+
+    if not allow_digits_and_script:
+        # Mid-call (Stage 2/3): ONLY switch if caller explicitly asks to change language
+        m = _EXPLICIT_LANG_SWITCH.search(lo)
+        if not m:
+            return current_lang, current_code
+        matched = (m.group(1) or m.group(2) or "").lower()
+        if "hindi" in matched:
+            return "Hindi", "hi"
+        if "kannada" in matched:
+            return "Kannada", "kn"
+        if "telugu" in matched:
+            return "Telugu", "te"
+        if "english" in matched:
+            return "English", "en"
+        return current_lang, current_code
+
+    # Stage 1 (initial language selection): native script, digits 1-4, or language name
     if re.search(r"[\u0900-\u097F]", text):
         return "Hindi", "hi"
     if re.search(r"[\u0C80-\u0CFF]", text):
@@ -112,7 +142,6 @@ def _detect_language(text: str, current_lang: str, current_code: str) -> tuple[s
     if re.search(r"[\u0C00-\u0C7F]", text):
         return "Telugu", "te"
 
-    lo = text.lower().strip()
     if re.search(r"\b(hindi|हिंदी|हिन्दी|hinglish|2|two)\b", lo):
         return "Hindi", "hi"
     if re.search(r"\b(kannada|canara|ಕನ್ನಡ|3|three)\b", lo):
@@ -321,9 +350,13 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
     dtmf_digit = _extract_dtmf_digit(user_text)
     clean_input = dtmf_digit if dtmf_digit is not None else user_text
 
-    # Detect or update caller language (only map digits 1-4 to language during Stage 1!)
-    if sess.stage == "language" or dtmf_digit is None:
-        sess.language, sess.lang_code = _detect_language(clean_input, sess.language, sess.lang_code)
+    # Lock language after Stage 1: only allow digits/script auto-detection during Stage 1!
+    sess.language, sess.lang_code = _detect_language(
+        clean_input,
+        sess.language,
+        sess.lang_code,
+        allow_digits_and_script=(sess.stage == "language"),
+    )
     if sess.dm is not None:
         sess.dm.memory.language = sess.language
 
