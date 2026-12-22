@@ -57,6 +57,7 @@ class _BolnaSession:
     hospital_name: str | None = None
     dm: ConversationOrchestrator | None = None
     pending_utterance: str | None = None
+    completed: bool = False
     keys: set[str] = field(default_factory=set)
 
 
@@ -150,6 +151,25 @@ _EMERGENCY_REPLY = {
     "te": "ఇది వైద్య అత్యవసర పరిస్థితిలా ఉంది. దయచేసి వెంటనే కాల్ కట్ చేసి 112 లేదా 108 కి డయల్ చేయండి.",
 }
 
+_GOODBYE_SUFFIX = {
+    "en": "Thank you for calling VoxMed AI. Goodbye!",
+    "hi": "वॉक्समेड एआई को कॉल करने के लिए धन्यवाद। अलविदा!",
+    "kn": "ವಾಕ್ಸ್‌ಮೆಡ್ ಎಐ ಗೆ ಕರೆ ಮಾಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ವಿದಾಯ!",
+    "te": "వాక్స్‌మెడ్ ఏఐ కి కాల్ చేసినందుకు ధన్యవాదాలు. వీడ్కోలు!",
+}
+
+_NEW_TASK_PATTERN = re.compile(
+    r"\b(another|one more|book again|new appointment|also book|also cancel|also reschedule|different doctor)\b"
+    r"|(एक और|दूसरा अपॉइंटमेंट|ಮತ್ತೊಂದು|ಇನ್ನೊಂದು|మరొక|ఇంకొక)",
+    re.IGNORECASE,
+)
+
+_FAREWELL_ONLY_PATTERN = re.compile(
+    r"\b(bye|goodbye|thank you|thanks|ok|okay|done|nothing else|that'?s all|no thanks|hang up|cut the call)\b"
+    r"|(धन्यवाद|शुक्रिया|अलविदा|ठीक है|बस इतना ही|ಧನ್ಯವಾದ|ಸರಿ|ಇಲ್ಲ|ధన్యవాదాలు|సరే|అంతే)",
+    re.IGNORECASE,
+)
+
 
 def _extract_explicit_call_id(request: Request, body: dict) -> str | None:
     for hdr in ("x-bolna-call-id", "x-execution-id", "x-call-id", "x-conversation-id"):
@@ -182,29 +202,36 @@ def _get_or_create_session(
         sess.last_used = time.time()
         return sess
 
-    # Match against previous turn prefix (everything before the latest user message)
+    # Match against previous turn prefixes (longest first -> immune to barge-in truncation on the latest assistant message!)
     if len(non_sys_msgs) >= 2:
         prev_prefix = non_sys_msgs[:-1]
-        fp_prev = _fingerprint(prev_prefix)
-        if fp_prev in _bolna_sessions:
-            sess = _bolna_sessions[fp_prev]
-            sess.last_used = time.time()
-            return sess
+        for cut in range(len(prev_prefix), 0, -1):
+            fp_k = _fingerprint(prev_prefix[:cut])
+            if fp_k in _bolna_sessions:
+                sess = _bolna_sessions[fp_k]
+                sess.last_used = time.time()
+                return sess
 
-        # Fallback: match against last assistant message + previous user message
         tail_key = _fingerprint(prev_prefix[-2:])
         if tail_key in _bolna_sessions:
             sess = _bolna_sessions[tail_key]
             sess.last_used = time.time()
             return sess
 
-    # Fresh session
+    # Fresh session (also check if conversation history already shows a completed booking/cancel/reschedule)
     sid = explicit_id or f"bolna_{uuid.uuid4().hex[:12]}"
     sess = _BolnaSession(session_id=sid)
+    prior_asst = " ".join(c.lower() for r, c in non_sys_msgs[:-1] if r == "assistant")
+    if any(m in prior_asst for m in (
+        "thank you for calling voxmed ai", "appointment has been booked",
+        "appointment has been cancelled", "appointment has been canceled",
+        "has been rescheduled", "अपॉइंटमेंट बुक हो गया", "बुक कर दिया गया",
+    )):
+        sess.completed = True
     if explicit_id:
         _bolna_sessions[explicit_id] = sess
         sess.keys.add(explicit_id)
-    logger.info("Bolna new session created | session_id=%s", sid)
+    logger.info("Bolna new session created | session_id=%s | completed_from_history=%s", sid, sess.completed)
     return sess
 
 
@@ -233,30 +260,60 @@ def _verify_bolna_bearer(request: Request) -> None:
         )
 
 
-async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> str:
-    """Process one spoken user turn through VoxMed AI's hospital router & orchestrator."""
+async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, bool]:
+    """Process one spoken user turn through VoxMed AI's hospital router & orchestrator.
+
+    Returns:
+        (reply_text, should_hangup)
+    """
     user_text = (user_text or "").strip()
     if not user_text:
-        return "Hello! Welcome to VoxMed AI. Which hospital would you like to book with — Apollo, Manipal, or Fortis Hospital?"
+        if sess.completed:
+            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
+        return (
+            "Hello! Welcome to VoxMed AI. Which hospital would you like to book with — "
+            "Apollo, Manipal, or Fortis Hospital?",
+            False,
+        )
 
     # 1. Detect or update caller language
     sess.language, sess.lang_code = _detect_language(user_text, sess.language, sess.lang_code)
     if sess.dm is not None:
         sess.dm.memory.language = sess.language
 
-    # 2. Immediate emergency safety check
+    # 2. If the operation already completed in this call, DO NOT loop back to hospital greeting!
+    if sess.completed:
+        if _NEW_TASK_PATTERN.search(user_text):
+            # Caller explicitly asked for a second booking/action
+            sess.completed = False
+            sess.dm = None
+            sess.hospital_id = None
+            sess.hospital_name = None
+            logger.info("Bolna caller requested another task | session=%s", sess.session_id)
+        else:
+            logger.info("Bolna call already completed — sending goodbye/hangup | session=%s | text=%r", sess.session_id, user_text)
+            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
+
+    # 3. Immediate emergency safety check
     if _EMERGENCY_PATTERN.search(user_text):
         logger.info("Bolna emergency phrase detected | session=%s | text=%r", sess.session_id, user_text)
-        return _EMERGENCY_REPLY.get(sess.lang_code, _EMERGENCY_REPLY["en"])
+        sess.completed = True
+        return _EMERGENCY_REPLY.get(sess.lang_code, _EMERGENCY_REPLY["en"]), True
 
-    # 3. Simple connectivity test ping (e.g. Bolna 'Test' button sending 'Say hello')
+    # 4. Farewell before any flow started
+    if sess.dm is None and _FAREWELL_ONLY_PATTERN.search(user_text) and not resolve_hospital(user_text):
+        sess.completed = True
+        return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
+
+    # 5. Simple connectivity test ping (e.g. Bolna 'Test' button sending 'Say hello')
     if sess.dm is None and re.fullmatch(r"(?:say\s+)?(?:hi|hello|hey|test|ping)[.!?]*", user_text.strip(), re.I):
         return (
             "Hello! Welcome to VoxMed AI. Which hospital would you like to book with — "
-            "Apollo Hospital, Manipal Hospital, or Fortis Hospital?"
+            "Apollo Hospital, Manipal Hospital, or Fortis Hospital?",
+            False,
         )
 
-    # 4. Hospital resolution before starting ConversationOrchestrator
+    # 6. Hospital resolution before starting ConversationOrchestrator
     if sess.dm is None:
         matched_hosp = resolve_hospital(user_text)
         if matched_hosp:
@@ -275,30 +332,72 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> str:
             if sess.pending_utterance:
                 combined = sess.pending_utterance
                 sess.pending_utterance = None
-                return await sess.dm.process(combined)
-            # If user ONLY named the hospital (e.g. "Manipal Hospital"), greet & ask how to help
-            if _HOSPITAL_ONLY_PATTERN.match(user_text):
-                return sess.dm.get_greeting(lang_code=sess.lang_code)
-            # User named hospital AND stated symptoms/booking in one sentence -> process immediately!
-            return await sess.dm.process(user_text)
+                reply = await sess.dm.process(combined)
+            elif _HOSPITAL_ONLY_PATTERN.match(user_text):
+                # User ONLY named the hospital (e.g. "Manipal Hospital")
+                return sess.dm.get_greeting(lang_code=sess.lang_code), False
+            else:
+                # User named hospital AND stated symptoms/booking in one sentence
+                reply = await sess.dm.process(user_text)
+
+            if sess.dm.is_finished:
+                sess.completed = True
+                goodbye = _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"])
+                if "goodbye" not in reply.lower() and "अलविदा" not in reply:
+                    reply = f"{reply.rstrip()} {goodbye}"
+                return reply, True
+            return reply, False
 
         # User hasn't specified a hospital yet — save their medical request and ask which hospital
         if not re.fullmatch(r"(?:english|hindi|kannada|telugu|yes|ok|okay)[.!?]*", user_text.strip(), re.I):
             sess.pending_utterance = user_text
-        return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"])
+        return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), False
 
-    # 5. Active conversation -> hand off directly to ConversationOrchestrator
+    # 7. Active conversation -> hand off directly to ConversationOrchestrator
     reply = await sess.dm.process(user_text)
     logger.info(
         "Bolna turn | session=%s | hospital=%s | user=%r | reply=%r | finished=%s",
         sess.session_id, sess.hospital_name, user_text, reply, sess.dm.is_finished,
     )
     if sess.dm.is_finished:
-        # Reset orchestrator so if the caller says "I want to book another appointment", it starts fresh
-        sess.dm = None
-        sess.hospital_id = None
-        sess.hospital_name = None
-    return reply
+        # Mark call completed so we NEVER loop back into hospital selection or greeting!
+        sess.completed = True
+        goodbye = _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"])
+        if "goodbye" not in reply.lower() and "अलविदा" not in reply and "ವಿದಾಯ" not in reply and "వీడ్కోలు" not in reply:
+            reply = f"{reply.rstrip()} {goodbye}"
+        return reply, True
+    return reply, False
+
+
+def _find_hangup_tool_name(tools: list[dict] | None) -> str | None:
+    """Detect if Bolna passed an OpenAI hangup/end-call function tool in the request."""
+    if not isinstance(tools, list):
+        return None
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if t.get("type") == "function" else t
+        name = (fn or {}).get("name", "") if isinstance(fn, dict) else ""
+        if any(k in name.lower() for k in ("hangup", "hang_up", "end_call", "terminate", "disconnect")):
+            return name
+    return None
+
+
+def _is_bolna_hangup_classifier(system_text: str, raw_messages: list[dict]) -> bool:
+    """Detect Bolna's internal 'Hangup Using Prompt' side-request asking for a JSON hangup verdict."""
+    combined = (system_text + " " + " ".join(_msg_content_to_str(m.get("content", "")) for m in raw_messages[-2:])).lower()
+    return ("hangup" in combined or "hang up" in combined) and ("json" in combined or "yes" in combined and "no" in combined)
+
+
+def _evaluate_hangup_verdict(non_sys_msgs: list[tuple[str, str]], sess: _BolnaSession | None) -> str:
+    if sess and sess.completed:
+        return json.dumps({"hangup": "Yes"})
+    last_asst = " ".join(c.lower() for r, c in non_sys_msgs[-2:] if r == "assistant")
+    last_user = " ".join(c.lower() for r, c in non_sys_msgs[-2:] if r == "user")
+    done_markers = ("goodbye", "अलविदा", "ವಿದಾಯ", "వీడ్కోలు", "has been booked", "has been cancelled", "has been rescheduled", "dial 112")
+    if any(m in last_asst for m in done_markers) or _FAREWELL_ONLY_PATTERN.search(last_user):
+        return json.dumps({"hangup": "Yes"})
+    return json.dumps({"hangup": "No"})
 
 
 def _split_for_sse(text: str) -> list[str]:
@@ -314,7 +413,7 @@ def _split_for_sse(text: str) -> list[str]:
     return chunks or [text]
 
 
-async def _sse_generator(reply: str, model: str) -> AsyncGenerator[str, None]:
+async def _sse_generator(reply: str, model: str, hangup_tool_name: str | None = None) -> AsyncGenerator[str, None]:
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:20]}"
     created = int(time.time())
 
@@ -328,7 +427,7 @@ async def _sse_generator(reply: str, model: str) -> AsyncGenerator[str, None]:
     }
     yield f"data: {json.dumps(head, ensure_ascii=False)}\n\n"
 
-    # 2. Content delta chunks
+    # 2. Content delta chunks (so caller hears the full booking confirmation + goodbye first)
     for piece in _split_for_sse(reply):
         chunk = {
             "id": completion_id,
@@ -339,13 +438,38 @@ async def _sse_generator(reply: str, model: str) -> AsyncGenerator[str, None]:
         }
         yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
 
-    # 3. Stop chunk + [DONE]
+    # 3. Optional OpenAI tool_call to trigger automatic hangup if Bolna provided a hangup tool
+    if hangup_tool_name:
+        tc_chunk = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": f"call_{uuid.uuid4().hex[:16]}",
+                        "type": "function",
+                        "function": {"name": hangup_tool_name, "arguments": "{}"},
+                    }]
+                },
+                "finish_reason": None,
+            }],
+        }
+        yield f"data: {json.dumps(tc_chunk, ensure_ascii=False)}\n\n"
+        finish_reason = "tool_calls"
+    else:
+        finish_reason = "stop"
+
+    # 4. Final stop chunk + [DONE]
     tail = {
         "id": completion_id,
         "object": "chat.completion.chunk",
         "created": created,
         "model": model,
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
     }
     yield f"data: {json.dumps(tail, ensure_ascii=False)}\n\n"
     yield "data: [DONE]\n\n"
@@ -381,12 +505,41 @@ async def bolna_chat_completions(request: Request):
     model = body.get("model") or "voxmed-ai"
     stream = bool(body.get("stream", False))
     raw_messages = body.get("messages") or []
+    tools = body.get("tools")
 
+    system_parts: list[str] = []
     non_sys_msgs: list[tuple[str, str]] = []
     for m in raw_messages:
         role = (m.get("role") or "").lower()
-        if role in ("user", "assistant"):
-            non_sys_msgs.append((role, _msg_content_to_str(m.get("content", ""))))
+        txt = _msg_content_to_str(m.get("content", ""))
+        if role == "system":
+            system_parts.append(txt)
+        elif role in ("user", "assistant"):
+            non_sys_msgs.append((role, txt))
+
+    system_text = " ".join(system_parts)
+
+    # Intercept Bolna's internal "Hangup Using Prompt" JSON evaluation calls
+    if _is_bolna_hangup_classifier(system_text, raw_messages):
+        sess_probe = _bolna_sessions.get(_fingerprint(non_sys_msgs)) or (
+            _bolna_sessions.get(_fingerprint(non_sys_msgs[-2:])) if len(non_sys_msgs) >= 2 else None
+        )
+        verdict = _evaluate_hangup_verdict(non_sys_msgs, sess_probe)
+        logger.info("Bolna hangup classifier evaluated -> %s", verdict)
+        if stream:
+            return StreamingResponse(
+                _sse_generator(verdict, model),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+            )
+        return JSONResponse({
+            "id": f"chatcmpl-{uuid.uuid4().hex[:20]}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": verdict}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        })
 
     # Extract latest user message
     user_text = ""
@@ -396,12 +549,16 @@ async def bolna_chat_completions(request: Request):
             break
 
     sess = _get_or_create_session(request, body, non_sys_msgs)
-    reply = await _handle_bolna_turn(sess, user_text)
+    reply, should_hangup = await _handle_bolna_turn(sess, user_text)
     _index_session_after_reply(sess, non_sys_msgs, reply)
+
+    hangup_tool = _find_hangup_tool_name(tools) if should_hangup else None
+    if hangup_tool:
+        logger.info("Bolna invoking hangup tool %r | session=%s", hangup_tool, sess.session_id)
 
     if stream:
         return StreamingResponse(
-            _sse_generator(reply, model),
+            _sse_generator(reply, model, hangup_tool_name=hangup_tool),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -409,6 +566,16 @@ async def bolna_chat_completions(request: Request):
                 "X-Accel-Buffering": "no",
             },
         )
+
+    msg_obj: dict[str, Any] = {"role": "assistant", "content": reply}
+    finish_reason = "stop"
+    if hangup_tool:
+        msg_obj["tool_calls"] = [{
+            "id": f"call_{uuid.uuid4().hex[:16]}",
+            "type": "function",
+            "function": {"name": hangup_tool, "arguments": "{}"},
+        }]
+        finish_reason = "tool_calls"
 
     return JSONResponse({
         "id": f"chatcmpl-{uuid.uuid4().hex[:20]}",
@@ -418,8 +585,8 @@ async def bolna_chat_completions(request: Request):
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": reply},
-                "finish_reason": "stop",
+                "message": msg_obj,
+                "finish_reason": finish_reason,
             }
         ],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},

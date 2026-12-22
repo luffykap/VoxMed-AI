@@ -144,3 +144,84 @@ def test_bolna_bearer_auth_when_configured(client, monkeypatch):
         json={"model": "voxmed-ai", "messages": [{"role": "user", "content": "hello"}]},
     )
     assert r_ok.status_code == 200
+
+
+def test_bolna_no_loop_after_completion_and_hangup_support(client):
+    # Turn 1: Select hospital
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_done_1",
+            "messages": [{"role": "user", "content": "Apollo Hospital"}],
+        },
+    )
+    assert r1.status_code == 200
+    reply1 = r1.json()["choices"][0]["message"]["content"]
+
+    # Turn 2: Simulate completed booking (dm.is_finished = True) with a Bolna hangup tool provided
+    async def fake_finish(self, text: str) -> str:
+        self._finished = True
+        return "Your appointment has been booked with Dr. Sharma tomorrow at 10:00."
+
+    hangup_tools = [{"type": "function", "function": {"name": "end_call", "parameters": {}}}]
+    with patch.object(bolna_routes.ConversationOrchestrator, "process", new=fake_finish):
+        r2 = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "voxmed-ai",
+                "stream": False,
+                "call_id": "bolna_done_1",
+                "tools": hangup_tools,
+                "messages": [
+                    {"role": "user", "content": "Apollo Hospital"},
+                    {"role": "assistant", "content": reply1},
+                    {"role": "user", "content": "Yes confirm"},
+                ],
+            },
+        )
+    assert r2.status_code == 200
+    c2 = r2.json()["choices"][0]
+    assert "Goodbye" in c2["message"]["content"]
+    assert c2["finish_reason"] == "tool_calls"
+    assert c2["message"]["tool_calls"][0]["function"]["name"] == "end_call"
+
+    # Turn 3: User says "Thank you" -> MUST NOT loop back to asking for hospital!
+    r3 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_done_1",
+            "messages": [
+                {"role": "user", "content": "Apollo Hospital"},
+                {"role": "assistant", "content": reply1},
+                {"role": "user", "content": "Yes confirm"},
+                {"role": "assistant", "content": c2["message"]["content"]},
+                {"role": "user", "content": "Thank you"},
+            ],
+        },
+    )
+    assert r3.status_code == 200
+    reply3 = r3.json()["choices"][0]["message"]["content"]
+    assert "Goodbye" in reply3
+    assert "Which hospital" not in reply3
+
+    # Turn 4: Bolna internal "Hangup Using Prompt" JSON classifier check
+    r4 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": "Determine if the call should hangup. Return JSON with Yes or No."},
+                {"role": "assistant", "content": c2["message"]["content"]},
+                {"role": "user", "content": "Thank you"},
+            ],
+        },
+    )
+    assert r4.status_code == 200
+    verdict = json.loads(r4.json()["choices"][0]["message"]["content"])
+    assert verdict["hangup"] == "Yes"
+
