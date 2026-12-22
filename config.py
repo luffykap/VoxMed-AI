@@ -239,6 +239,13 @@ TWILIO_ACCOUNT_SID:  str = os.getenv("TWILIO_ACCOUNT_SID",  "")
 TWILIO_AUTH_TOKEN:   str = os.getenv("TWILIO_AUTH_TOKEN",   "")
 TWILIO_PHONE_NUMBER: str = os.getenv("TWILIO_PHONE_NUMBER", "")
 
+# ── Confirmation Notifications (WhatsApp / SMS) ───────────────
+# NOTIFY_CHANNEL: "whatsapp" (default), "sms", "both", "auto" (WhatsApp then SMS fallback), or "off"
+NOTIFY_CHANNEL:        str = os.getenv("NOTIFY_CHANNEL",        "whatsapp").strip().lower()
+TWILIO_WHATSAPP_FROM:  str = os.getenv("TWILIO_WHATSAPP_FROM",  "whatsapp:+14155238886")
+NOTIFY_FALLBACK_PHONE: str = os.getenv("NOTIFY_FALLBACK_PHONE", "")
+BOLNA_AGENT_NUMBER:    str = os.getenv("BOLNA_AGENT_NUMBER",    "")
+
 # ── Cloud STT — OpenAI Whisper API (Phase 10) ─────────────────
 # If OPENAI_API_KEY is set, processing/stt.py uses the Whisper API
 # instead of the local faster-whisper model.

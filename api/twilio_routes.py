@@ -18,6 +18,8 @@ PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://voxmed-ai.onrender.com")
 active_calls: Dict[str, ConversationOrchestrator] = {}
 # Temporary store for language choice before hospital is selected (CallSid -> (language_name, lang_code))
 pending_call_lang: Dict[str, tuple[str, str]] = {}
+# Temporary store for caller phone before orchestrator is created (CallSid -> From E.164)
+pending_call_phone: Dict[str, str] = {}
 
 def get_twiml_response(reply_text: str, is_finished: bool, lang_code: str = "en") -> str:
     """Helper to generate TwiML for a reply and gather more input if needed (zero-redirect to save Twilio trial hops)."""
@@ -113,6 +115,9 @@ async def twilio_incoming(request: Request):
     """
     form_data = await request.form()
     call_sid = form_data.get("CallSid") or request.query_params.get("CallSid", "")
+    caller_from = (form_data.get("From") or request.query_params.get("From") or "").strip()
+    if call_sid and caller_from:
+        pending_call_phone[call_sid] = caller_from
     ua = (request.headers.get("user-agent") or "").lower()
     mode = request.query_params.get("mode", "").lower()
     use_stream = (
@@ -326,6 +331,7 @@ async def twilio_hospital_selected(request: Request):
     """Webhook triggered after caller selects a hospital via keypad (Digits) or voice (SpeechResult)."""
     form_data = await request.form()
     call_sid = form_data.get("CallSid") or request.query_params.get("CallSid", "")
+    caller_from = (form_data.get("From") or request.query_params.get("From") or "").strip()
 
     digits = (form_data.get("Digits") or request.query_params.get("Digits") or "").strip()
     speech_result = (form_data.get("SpeechResult") or request.query_params.get("SpeechResult") or "").strip()
@@ -349,10 +355,12 @@ async def twilio_hospital_selected(request: Request):
         call_sid, digits, speech_result, hosp_name, hosp_id,
     )
 
+    caller_phone = pending_call_phone.pop(call_sid, None) or caller_from or None
     dm = ConversationOrchestrator(
         language=language,
         hospital_id=hosp_id,
         hospital_name=hosp_name,
+        caller_phone=caller_phone,
     )
     active_calls[call_sid] = dm
 

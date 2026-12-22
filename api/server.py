@@ -378,6 +378,46 @@ def get_dashboard_stats(
     }
 
 
+class NotificationTestRequest(BaseModel):
+    phone: str
+    event: str = "booked"
+    language: str = "English"
+    channel: str | None = None
+    patient_name: str = "Test Patient"
+    hospital: str = "Apollo Hospital"
+    doctor: str = "Dr. Deepti"
+    department: str = "General Medicine"
+    date: str = "2026-12-23"
+    time: str = "10:00"
+    old_date: str | None = None
+
+
+@app.post("/api/notifications/test", tags=["admin"])
+@limiter.limit("10/minute")
+async def test_notification(
+    request: Request,
+    payload: NotificationTestRequest,
+    username: str = Depends(verify_credentials),
+):
+    """Send a test WhatsApp / SMS confirmation message to verify Twilio configuration."""
+    from services.notifications import send_confirmation
+
+    return await send_confirmation(
+        event=payload.event,
+        phone=payload.phone,
+        language=payload.language,
+        patient_name=payload.patient_name,
+        hospital=payload.hospital,
+        doctor=payload.doctor,
+        department=payload.department,
+        date=payload.date,
+        time=payload.time,
+        old_date=payload.old_date,
+        appointment_id=999,
+        channel_override=payload.channel,
+    )
+
+
 # ── Static admin dashboard ────────────────────────────────────────────────────
 # Mounted last so it doesn't shadow the /api/* and /twilio/* routes.
 admin_dir = Path(__file__).resolve().parent.parent / "admin"

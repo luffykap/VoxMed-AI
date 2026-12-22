@@ -39,6 +39,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from database import get_all_hospitals, get_hospital_by_id, resolve_hospital
 from processing.orchestrator import ConversationOrchestrator
+from services.notifications import extract_bolna_caller_phone, mask_phone
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -57,6 +58,7 @@ class _BolnaSession:
     lang_code: str = "en"
     hospital_id: int | None = None
     hospital_name: str | None = None
+    caller_phone: str | None = None
     dm: ConversationOrchestrator | None = None
     pending_utterance: str | None = None
     completed: bool = False
@@ -452,6 +454,7 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
                 language=sess.language,
                 hospital_id=sess.hospital_id,
                 hospital_name=sess.hospital_name,
+                caller_phone=sess.caller_phone,
             )
             logger.info(
                 "Bolna hospital resolved | session=%s | hospital=%s (id=%s) | lang=%s | dtmf=%s",
@@ -681,14 +684,21 @@ async def bolna_chat_completions(request: Request):
             break
 
     sess = _get_or_create_session(request, body, non_sys_msgs)
+    if not sess.caller_phone:
+        detected_phone = extract_bolna_caller_phone(request.headers, body, system_text)
+        if detected_phone:
+            sess.caller_phone = detected_phone
+            if sess.dm is not None:
+                sess.dm.caller_phone = detected_phone
+            logger.info("Bolna caller phone captured | session=%s | phone=%s", sess.session_id, mask_phone(detected_phone))
     tool_names = [
         (t.get("function") or {}).get("name")
         for t in (tools or [])
         if isinstance(t, dict)
     ]
     logger.info(
-        "Bolna IN | session=%s | stage=%s | msgs=%d | user_text=%r | tools=%s",
-        sess.session_id, sess.stage, len(non_sys_msgs), user_text, tool_names,
+        "Bolna IN | session=%s | stage=%s | msgs=%d | phone=%s | user_text=%r | tools=%s",
+        sess.session_id, sess.stage, len(non_sys_msgs), mask_phone(sess.caller_phone), user_text, tool_names,
     )
     # Serialize concurrent/overlapping Bolna requests on the same call so dm.memory can never race
     async with sess.lock:

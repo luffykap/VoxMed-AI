@@ -278,10 +278,12 @@ class ConversationOrchestrator:
         language: str = "en",
         hospital_id: int | None = None,
         hospital_name: str | None = None,
+        caller_phone: str | None = None,
     ) -> None:
         self.memory = ConversationMemory(language=language)
         self.hospital_id = hospital_id
         self.hospital_name = hospital_name
+        self.caller_phone = caller_phone
         self.hospital_hours = "Monday to Saturday, 9 AM to 8 PM"
 
         if self.hospital_id and not self.hospital_name:
@@ -715,7 +717,7 @@ class ConversationOrchestrator:
         All AppointmentService call signatures are unchanged.
         On booking failure: searches for alternatives and continues conversation (Problem 5).
         """
-        from services import appointments
+        from services import appointments, notifications
 
         intent = self.memory.intent
         ents   = self.memory.entities
@@ -750,10 +752,23 @@ class ConversationOrchestrator:
                 date=ents.get("date"),
                 time=ents.get("time"),
                 hospital_id=self.hospital_id,
+                phone=self.caller_phone,
             )
             if success:
                 backend_result = {"success": True, "message": msg, **context}
                 self._finished = True
+                notifications.schedule_confirmation(
+                    event="booked",
+                    phone=self.caller_phone,
+                    language=self.memory.language,
+                    patient_name=context.get("patient_name") or ents.get("patient_name"),
+                    hospital=context.get("hospital") or self.hospital_name,
+                    doctor=context.get("doctor") or ents.get("doctor"),
+                    department=context.get("department") or ents.get("department"),
+                    date=context.get("date") or ents.get("date"),
+                    time=context.get("time") or ents.get("time"),
+                    appointment_id=context.get("appointment_id"),
+                )
             elif "in the past" in msg:
                 # Past-date rejection — clear only date/time and ask again
                 self.memory.entities["date"] = None
@@ -801,6 +816,15 @@ class ConversationOrchestrator:
             )
             backend_result = {"success": success, "message": msg}
             self._finished = True
+            if success:
+                notifications.schedule_confirmation(
+                    event="canceled",
+                    phone=self.caller_phone,
+                    language=self.memory.language,
+                    patient_name=ents.get("patient_name"),
+                    hospital=self.hospital_name,
+                    date=ents.get("date"),
+                )
 
         elif intent == "reschedule_appointment":
             success, msg = appointments.reschedule_appointment(
@@ -814,6 +838,16 @@ class ConversationOrchestrator:
                 self._reschedule_attempts = 0
                 backend_result = {"success": True, "message": msg}
                 self._finished = True
+                notifications.schedule_confirmation(
+                    event="rescheduled",
+                    phone=self.caller_phone,
+                    language=self.memory.language,
+                    patient_name=ents.get("patient_name"),
+                    hospital=self.hospital_name,
+                    old_date=ents.get("current_date"),
+                    date=ents.get("new_date"),
+                    time=ents.get("new_time"),
+                )
             else:
                 self._reschedule_attempts += 1
                 # After 2 failed attempts, suggest free slots for the same doctor

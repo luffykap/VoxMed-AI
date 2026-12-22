@@ -41,14 +41,20 @@ def _get_or_create_patient(name: str, phone: str = None) -> int:
 
     if _USE_POSTGRES:
         cursor.execute(
-            "SELECT id FROM Patients WHERE lower(name) = lower(%s)", (clean,)
+            "SELECT id, phone FROM Patients WHERE lower(name) = lower(%s)", (clean,)
         )
     else:
-        cursor.execute("SELECT id FROM Patients WHERE name LIKE ? COLLATE NOCASE", (clean,))
+        cursor.execute("SELECT id, phone FROM Patients WHERE name LIKE ? COLLATE NOCASE", (clean,))
 
     row = cursor.fetchone()
     if row:
         patient_id = row["id"]
+        if phone and row["phone"] != phone:
+            cursor.execute(
+                _adapt_sql("UPDATE Patients SET phone = ? WHERE id = ?"),
+                _adapt_params([phone, patient_id]),
+            )
+            conn.commit()
     else:
         if _USE_POSTGRES:
             cursor.execute(
@@ -197,12 +203,13 @@ async def book_appointment(
     date: str,
     time: str,
     hospital_id: Optional[int] = None,
+    phone: Optional[str] = None,
 ) -> tuple[bool, str, dict]:
     err = _slot_request_error(date, time)
     if err:
         return False, err, {}
 
-    patient_id = _get_or_create_patient(name)
+    patient_id = _get_or_create_patient(name, phone=phone)
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -281,12 +288,20 @@ async def book_appointment(
             conn.rollback()
             return False, f"Sorry, that slot is already booked on {date} at {time}.", {}
 
-        cursor.execute(
-            _adapt_sql(
-                "INSERT INTO Appointments (patient_id, doctor_id, slot_id, hospital_id, status) VALUES (?, ?, ?, ?, 'BOOKED')"
-            ),
-            _adapt_params([patient_id, doctor_id, slot["id"], final_hospital_id]),
-        )
+        if _USE_POSTGRES:
+            cursor.execute(
+                "INSERT INTO Appointments (patient_id, doctor_id, slot_id, hospital_id, status) "
+                "VALUES (%s, %s, %s, %s, 'BOOKED') RETURNING id",
+                (patient_id, doctor_id, slot["id"], final_hospital_id),
+            )
+            appointment_id = cursor.fetchone()["id"]
+        else:
+            cursor.execute(
+                "INSERT INTO Appointments (patient_id, doctor_id, slot_id, hospital_id, status) "
+                "VALUES (?, ?, ?, ?, 'BOOKED')",
+                (patient_id, doctor_id, slot["id"], final_hospital_id),
+            )
+            appointment_id = cursor.lastrowid
         conn.commit()
     except Exception:
         conn.rollback()
@@ -295,6 +310,8 @@ async def book_appointment(
         conn.close()
 
     context = {
+        "appointment_id": appointment_id,
+        "patient_name": _clean_patient_name(name),
         "doctor": final_doctor_name,
         "department": resolved_dept,
         "date": date,
