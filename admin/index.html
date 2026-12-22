@@ -3,147 +3,557 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VoxMed AI - Admin Dashboard</title>
+    <title>VoxMed AI — Clinical Operations Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230d9488'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M27 16h-4.5l-3.5 9.5L13 6.5 9.5 16H5' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="login-view" class="view-container">
-        <div class="login-box">
-            <h2>VoxMed Admin Login</h2>
-            <form id="login-form">
-                <div class="form-group">
-                    <label for="username">Username</label>
-                    <input type="text" id="username" required>
+    <!-- ── Login View ─────────────────────────────────────────────────── -->
+    <div id="login-view" class="login-shell">
+        <div class="login-backdrop"></div>
+        <div class="login-card">
+            <div class="login-brand">
+                <div class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                    </svg>
                 </div>
-                <div class="form-group">
+                <div>
+                    <h1>VoxMed AI</h1>
+                    <p>Multi-Hospital Voice &amp; WhatsApp Operations</p>
+                </div>
+            </div>
+
+            <form id="login-form" class="login-form" autocomplete="on">
+                <div class="field">
+                    <label for="username">Admin Username</label>
+                    <div class="input-icon-wrap">
+                        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                            <circle cx="12" cy="7" r="4"/>
+                        </svg>
+                        <input type="text" id="username" placeholder="Enter username" required autocomplete="username">
+                    </div>
+                </div>
+
+                <div class="field">
                     <label for="password">Password</label>
-                    <input type="password" id="password" required>
+                    <div class="input-icon-wrap">
+                        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                        </svg>
+                        <input type="password" id="password" placeholder="Enter password" required autocomplete="current-password">
+                        <button type="button" id="toggle-password" class="icon-btn-inline" aria-label="Show password">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
-                <button type="submit" class="btn primary-btn">Login</button>
-                <div id="login-error" class="error-msg hidden">Invalid credentials</div>
+
+                <div id="login-error" class="alert-error hidden">Invalid username or password.</div>
+
+                <button type="submit" id="login-submit-btn" class="btn btn-primary btn-lg btn-full">
+                    <span>Sign In to Dashboard</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+                    </svg>
+                </button>
             </form>
+
+            <div class="login-footer">
+                <div class="login-badges">
+                    <span class="mini-pill">English</span>
+                    <span class="mini-pill">हिन्दी</span>
+                    <span class="mini-pill">ಕನ್ನಡ</span>
+                    <span class="mini-pill">తెలుగు</span>
+                </div>
+                <a href="call.html" class="helpline-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                    </svg>
+                    Launch Web Voice Helpline Simulator
+                </a>
+            </div>
         </div>
     </div>
 
-    <div id="dashboard-view" class="view-container hidden">
-        <nav class="sidebar">
-            <div class="logo">
-                <h2>VoxMed AI</h2>
-            </div>
-            <ul class="nav-links">
-                <li><a href="#" class="active" data-target="appointments-section">Appointments</a></li>
-                <li><a href="#" data-target="slots-section">Manage Slots</a></li>
-            </ul>
-            <div class="logout-container">
-                <button id="logout-btn" class="btn outline-btn">Logout</button>
-            </div>
-        </nav>
+    <!-- ── Dashboard Shell ────────────────────────────────────────────── -->
+    <div id="dashboard-view" class="app-shell hidden">
+        <div id="sidebar-overlay" class="sidebar-overlay hidden"></div>
 
+        <!-- Sidebar -->
+        <aside id="sidebar" class="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-mark brand-mark-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                    </svg>
+                </div>
+                <div class="brand-copy">
+                    <span class="brand-title">VoxMed AI</span>
+                    <span class="brand-sub">Clinical Console</span>
+                </div>
+            </div>
+
+            <div class="nav-group-label">Operations</div>
+            <ul class="nav-links">
+                <li>
+                    <a href="#" class="active" data-target="appointments-section">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                            <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
+                            <line x1="3" y1="10" x2="21" y2="10"/>
+                        </svg>
+                        <span>Appointments</span>
+                        <span id="nav-badge-active" class="nav-count">0</span>
+                    </a>
+                </li>
+                <li>
+                    <a href="#" data-target="slots-section">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"/>
+                            <polyline points="12 6 12 12 16 14"/>
+                        </svg>
+                        <span>Manage Slots</span>
+                    </a>
+                </li>
+                <li>
+                    <a href="#" data-target="directory-section">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+                            <path d="M9 9h.01"/><path d="M9 13h.01"/><path d="M9 17h.01"/>
+                        </svg>
+                        <span>Doctors &amp; Hospitals</span>
+                    </a>
+                </li>
+                <li>
+                    <a href="#" data-target="notifications-section">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+                        </svg>
+                        <span>WhatsApp / SMS</span>
+                    </a>
+                </li>
+            </ul>
+
+            <div class="nav-group-label" style="margin-top: 1.25rem;">Tools</div>
+            <div class="sidebar-quick-link">
+                <a href="call.html" target="_blank" rel="noopener">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                    </svg>
+                    <span>Web Voice Helpline</span>
+                    <svg class="ext-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                        <polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+                    </svg>
+                </a>
+            </div>
+
+            <div class="sidebar-footer">
+                <div class="live-status-box">
+                    <span class="pulse-dot"></span>
+                    <div>
+                        <div class="live-label">Live Auto-Sync (5s)</div>
+                        <div id="last-synced-time" class="live-sub">Connecting…</div>
+                    </div>
+                </div>
+                <button id="logout-btn" class="btn btn-sidebar-logout">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                        <polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+                    </svg>
+                    <span>Sign Out</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
         <main class="main-content">
-            <header style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-                <h1>Dashboard Overview</h1>
-                <div class="form-group inline" style="margin: 0; display: flex; align-items: center; gap: 0.5rem;">
-                    <label for="hospital-selector" style="font-weight: 600;">Hospital:</label>
-                    <select id="hospital-selector" style="padding: 0.45rem 0.75rem; border-radius: 6px; border: 1px solid #cbd5e1;">
-                        <option value="">All Hospitals</option>
-                    </select>
+            <!-- Top Bar -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="mobile-menu-btn" class="icon-btn mobile-only" aria-label="Open menu">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+                        </svg>
+                    </button>
+                    <div>
+                        <h1 id="page-title">Appointments Overview</h1>
+                        <p id="page-subtitle">Real-time multi-hospital booking feed &amp; voice agent telemetry</p>
+                    </div>
+                </div>
+
+                <div class="topbar-actions">
+                    <div class="tenant-picker">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+                        </svg>
+                        <select id="hospital-selector" aria-label="Filter by hospital">
+                            <option value="">All Hospitals</option>
+                        </select>
+                    </div>
+                    <button id="manual-refresh-btn" class="btn btn-soft" title="Refresh data now">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                        </svg>
+                        <span>Refresh</span>
+                    </button>
                 </div>
             </header>
-            
-            <div class="stats-container">
-                <div class="stat-card">
-                    <h3>Today's Appointments</h3>
-                    <p id="stat-today-appointments">0</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Total Active</h3>
-                    <p id="stat-total-active">0</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Total Doctors</h3>
-                    <p id="stat-total-doctors">0</p>
-                </div>
-            </div>
 
-            <section id="appointments-section" class="content-section">
-                <h2>Recent Appointments</h2>
-                <div class="table-container">
-                    <table id="appointments-table">
-                        <thead>
-                            <tr>
-                                <th>Hospital</th>
-                                <th>Date</th>
-                                <th>Time</th>
-                                <th>Patient Name</th>
-                                <th>Phone</th>
-                                <th>Doctor</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <!-- Populated by JS -->
-                        </tbody>
-                    </table>
+            <!-- 4 KPI Cards -->
+            <section class="kpi-grid">
+                <div class="kpi-card kpi-teal">
+                    <div class="kpi-head">
+                        <span class="kpi-label">Today's Appointments</span>
+                        <div class="kpi-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>
+                                <line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="kpi-value" id="stat-today-appointments">0</div>
+                    <div class="kpi-foot">Scheduled for today (IST)</div>
+                </div>
+
+                <div class="kpi-card kpi-indigo">
+                    <div class="kpi-head">
+                        <span class="kpi-label">Active Bookings</span>
+                        <div class="kpi-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                                <polyline points="22 4 12 14.01 9 11.01"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="kpi-value" id="stat-total-active">0</div>
+                    <div class="kpi-foot">Confirmed upcoming visits</div>
+                </div>
+
+                <div class="kpi-card kpi-violet">
+                    <div class="kpi-head">
+                        <span class="kpi-label">Active Doctors</span>
+                        <div class="kpi-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                                <circle cx="9" cy="7" r="4"/>
+                                <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="kpi-value" id="stat-total-doctors">0</div>
+                    <div class="kpi-foot">Specialists in selected scope</div>
+                </div>
+
+                <div class="kpi-card kpi-emerald">
+                    <div class="kpi-head">
+                        <span class="kpi-label">Partner Hospitals</span>
+                        <div class="kpi-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="kpi-value" id="stat-total-hospitals">0</div>
+                    <div class="kpi-foot">Multi-tenant live network</div>
                 </div>
             </section>
 
+            <!-- ── SECTION 1: APPOINTMENTS ────────────────────────────── -->
+            <section id="appointments-section" class="content-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Appointments Feed</h2>
+                            <p class="panel-sub" id="appointments-count-label">Loading bookings…</p>
+                        </div>
+                        <div class="toolbar">
+                            <div class="search-box">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                                </svg>
+                                <input type="text" id="appointment-search" placeholder="Search patient, phone, doctor, #VM-id…">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="pill-tabs" id="status-filter-pills">
+                        <button type="button" class="pill-tab active" data-status="">All <span class="pill-cnt" id="cnt-all">0</span></button>
+                        <button type="button" class="pill-tab" data-status="BOOKED">Booked <span class="pill-cnt" id="cnt-BOOKED">0</span></button>
+                        <button type="button" class="pill-tab" data-status="COMPLETED">Completed <span class="pill-cnt" id="cnt-COMPLETED">0</span></button>
+                        <button type="button" class="pill-tab" data-status="RESCHEDULED">Rescheduled <span class="pill-cnt" id="cnt-RESCHEDULED">0</span></button>
+                        <button type="button" class="pill-tab" data-status="CANCELED">Canceled <span class="pill-cnt" id="cnt-CANCELED">0</span></button>
+                    </div>
+
+                    <div class="table-wrap">
+                        <table id="appointments-table">
+                            <thead>
+                                <tr>
+                                    <th>Ref</th>
+                                    <th>Patient</th>
+                                    <th>Hospital</th>
+                                    <th>Doctor</th>
+                                    <th>Schedule</th>
+                                    <th>Status</th>
+                                    <th class="col-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- Populated by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div id="appointments-empty" class="empty-state hidden">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                            <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>
+                            <line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+                        </svg>
+                        <h3>No matching appointments</h3>
+                        <p>Try clearing the search query, switching status filters, or selecting All Hospitals.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ── SECTION 2: MANAGE SLOTS ────────────────────────────── -->
             <section id="slots-section" class="content-section hidden">
-                <h2>Manage Slots</h2>
-                <div class="card slot-management-card">
-                    <form id="add-slot-form">
-                        <div class="form-row">
-                            <div class="form-group">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Create Doctor Time Slot</h2>
+                            <p class="panel-sub">Add new availability immediately bookable by voice callers</p>
+                        </div>
+                    </div>
+
+                    <form id="add-slot-form" class="slot-form">
+                        <div class="slot-form-grid">
+                            <div class="field">
                                 <label for="slot-doctor">Doctor</label>
                                 <select id="slot-doctor" required>
                                     <option value="">Select Doctor</option>
-                                    <!-- Populated by JS -->
                                 </select>
                             </div>
-                            <div class="form-group">
+                            <div class="field">
                                 <label for="slot-date">Date</label>
                                 <input type="date" id="slot-date" required>
                             </div>
-                            <div class="form-group">
+                            <div class="field">
                                 <label for="slot-time">Time</label>
                                 <input type="time" id="slot-time" required>
                             </div>
-                            <div class="form-group" style="display: flex; align-items: flex-end;">
-                                <button type="submit" class="btn primary-btn">Add Slot</button>
+                            <div class="field field-btn">
+                                <button type="submit" class="btn btn-primary btn-full">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                                        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                                    </svg>
+                                    <span>Add Slot</span>
+                                </button>
                             </div>
+                        </div>
+
+                        <div class="quick-times">
+                            <span>Quick times:</span>
+                            <button type="button" class="chip-btn" data-time="09:00">09:00</button>
+                            <button type="button" class="chip-btn" data-time="10:00">10:00</button>
+                            <button type="button" class="chip-btn" data-time="11:00">11:00</button>
+                            <button type="button" class="chip-btn" data-time="12:00">12:00</button>
+                            <button type="button" class="chip-btn" data-time="14:00">14:00</button>
+                            <button type="button" class="chip-btn" data-time="16:00">16:00</button>
+                            <button type="button" class="chip-btn" data-time="17:00">17:00</button>
                         </div>
                         <div id="slot-message" class="hidden"></div>
                     </form>
                 </div>
 
-                <h3>Available Slots</h3>
-                <div class="filters">
-                    <div class="form-group inline">
-                        <label for="filter-doctor">Filter by Doctor:</label>
-                        <select id="filter-doctor">
-                            <option value="">All Doctors</option>
-                        </select>
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Doctor Schedule Inventory</h2>
+                            <p class="panel-sub" id="slots-count-label">Showing rolling 14-day schedule</p>
+                        </div>
+                        <div class="toolbar toolbar-wrap">
+                            <select id="filter-doctor" class="compact-select" aria-label="Filter by doctor">
+                                <option value="">All Doctors</option>
+                            </select>
+                            <input type="date" id="filter-slot-date" class="compact-input" aria-label="Filter by date">
+                            <select id="filter-slot-status" class="compact-select" aria-label="Filter by slot availability">
+                                <option value="">All Statuses</option>
+                                <option value="free">Free Only</option>
+                                <option value="booked">Booked Only</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap">
+                        <table id="slots-table">
+                            <thead>
+                                <tr>
+                                    <th>Hospital</th>
+                                    <th>Doctor</th>
+                                    <th>Date</th>
+                                    <th>Time</th>
+                                    <th>Availability</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- Populated by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div id="slots-empty" class="empty-state hidden">
+                        <h3>No slots match these filters</h3>
+                        <p>Adjust doctor, date, or availability filters above, or create a new slot.</p>
                     </div>
                 </div>
-                <div class="table-container">
-                    <table id="slots-table">
-                        <thead>
-                            <tr>
-                                <th>Hospital</th>
-                                <th>Doctor</th>
-                                <th>Date</th>
-                                <th>Time</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <!-- Populated by JS -->
-                        </tbody>
-                    </table>
+            </section>
+
+            <!-- ── SECTION 3: DOCTORS & HOSPITALS ─────────────────────── -->
+            <section id="directory-section" class="content-section hidden">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Partner Hospital Network</h2>
+                            <p class="panel-sub">Active multi-tenant clinics served by VoxMed AI</p>
+                        </div>
+                    </div>
+                    <div id="hospitals-grid" class="cards-grid-3">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Specialist Roster</h2>
+                            <p class="panel-sub" id="doctors-count-label">All active doctors across departments</p>
+                        </div>
+                        <div class="search-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                            </svg>
+                            <input type="text" id="doctor-search" placeholder="Search doctor or specialty…">
+                        </div>
+                    </div>
+                    <div id="doctors-grid" class="cards-grid-3">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+            </section>
+
+            <!-- ── SECTION 4: WHATSAPP / SMS NOTIFICATIONS ────────────── -->
+            <section id="notifications-section" class="content-section hidden">
+                <div class="notify-layout">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <div>
+                                <h2>Send Test Confirmation</h2>
+                                <p class="panel-sub">Verify live Green-API WhatsApp &amp; Twilio SMS delivery in all 4 languages</p>
+                            </div>
+                        </div>
+
+                        <form id="notify-test-form" class="notify-form">
+                            <div class="form-grid-2">
+                                <div class="field">
+                                    <label for="notify-phone">Recipient Phone (+91...)</label>
+                                    <input type="tel" id="notify-phone" placeholder="+919876543210" required>
+                                </div>
+                                <div class="field">
+                                    <label for="notify-channel">Channel</label>
+                                    <select id="notify-channel">
+                                        <option value="">Default (Auto: Green-API &rarr; Twilio)</option>
+                                        <option value="greenapi">Green-API WhatsApp</option>
+                                        <option value="whatsapp">WhatsApp (Auto Priority)</option>
+                                        <option value="sms">Twilio SMS</option>
+                                        <option value="both">Both WhatsApp + SMS</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="notify-event">Event Type</label>
+                                    <select id="notify-event">
+                                        <option value="booked">Appointment Booked</option>
+                                        <option value="rescheduled">Appointment Rescheduled</option>
+                                        <option value="canceled">Appointment Canceled</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="notify-language">Language</label>
+                                    <select id="notify-language">
+                                        <option value="English">English</option>
+                                        <option value="Hindi">Hindi (हिन्दी)</option>
+                                        <option value="Kannada">Kannada (ಕನ್ನಡ)</option>
+                                        <option value="Telugu">Telugu (తెలుగు)</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="notify-patient">Patient Name</label>
+                                    <input type="text" id="notify-patient" value="Kapil">
+                                </div>
+                                <div class="field">
+                                    <label for="notify-hospital">Hospital</label>
+                                    <input type="text" id="notify-hospital" value="Apollo Hospital">
+                                </div>
+                                <div class="field">
+                                    <label for="notify-doctor">Doctor</label>
+                                    <input type="text" id="notify-doctor" value="Dr. Deepti">
+                                </div>
+                                <div class="field">
+                                    <label for="notify-date">Date &amp; Time</label>
+                                    <div style="display:flex;gap:0.5rem;">
+                                        <input type="date" id="notify-date" style="flex:1.2;">
+                                        <input type="time" id="notify-time" value="10:00" style="flex:0.8;">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="submit" id="notify-send-btn" class="btn btn-emerald btn-lg">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                    <line x1="22" y1="2" x2="11" y2="13"/>
+                                    <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                                </svg>
+                                <span>Send Live Confirmation</span>
+                            </button>
+                            <div id="notify-result-box" class="notify-result hidden"></div>
+                        </form>
+                    </div>
+
+                    <div class="panel wa-preview-panel">
+                        <div class="panel-header">
+                            <div>
+                                <h2>Live WhatsApp Preview</h2>
+                                <p class="panel-sub">Exact receipt patients receive with 0 ms call delay</p>
+                            </div>
+                        </div>
+                        <div class="wa-phone-frame">
+                            <div class="wa-top">
+                                <div class="wa-avatar">VM</div>
+                                <div>
+                                    <div class="wa-title">VoxMed AI Clinic</div>
+                                    <div class="wa-status">Online &bull; Automated Confirmation</div>
+                                </div>
+                            </div>
+                            <div class="wa-chat-bg">
+                                <div class="wa-bubble">
+                                    <pre id="wa-preview-text"></pre>
+                                    <div class="wa-meta">Just now &nbsp;&#10003;&#10003;</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </section>
         </main>
     </div>
+
+    <!-- Toast Stack -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
     <script src="app.js"></script>
 </body>
