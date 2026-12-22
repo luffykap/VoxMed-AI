@@ -23,6 +23,7 @@ How it works:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -60,6 +61,7 @@ class _BolnaSession:
     pending_utterance: str | None = None
     completed: bool = False
     keys: set[str] = field(default_factory=set)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 # Maps multiple lookup keys (explicit call_id, prefix hashes) -> _BolnaSession
@@ -241,6 +243,31 @@ _FAREWELL_ONLY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_FILLER_NOISE_PATTERN = re.compile(
+    r"^(?:uh+|um+|umm+|ah+|er+|hm+|hmm+|mhm+|oh+|a+|o+|आ+|अ+|उ+|हम्म+|हाँ\?|ఆ+|అ+|ಆ+|ಅ+)[\s.,!?]*$",
+    re.IGNORECASE,
+)
+
+_REPEAT_PROMPT = {
+    "en": "I'm listening. Please go ahead.",
+    "hi": "जी, मैं सुन रहा हूं। कृपया आगे बताएं।",
+    "kn": "ನಾನು ಕೇಳುತ್ತಿದ್ದೇನೆ. ದಯವಿಟ್ಟು ಮುಂದುವರಿಸಿ.",
+    "te": "నేను వింటున్నాను. దయచేసి చెప్పండి.",
+}
+
+
+def _is_filler_noise(text: str) -> bool:
+    """Detect 1-syllable thinking pauses / noise bursts like 'आ', 'uh', 'um', 'hmm'."""
+    stripped = (text or "").strip(" .,!?-–—")
+    if not stripped:
+        return True
+    if _FILLER_NOISE_PATTERN.match(stripped):
+        return True
+    # Single non-digit character (e.g. 'आ', 'a') is never a complete booking utterance
+    if len(stripped) == 1 and not stripped.isdigit():
+        return True
+    return False
+
 
 def _extract_explicit_call_id(request: Request, body: dict) -> str | None:
     for hdr in ("x-bolna-call-id", "x-execution-id", "x-call-id", "x-conversation-id"):
@@ -346,7 +373,14 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
             return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
         return _INITIAL_GREETING, None
 
-    # 1. Normalize Bolna DTMF keypad input (e.g. '2#', '[DTMF: 2]', '0#')
+    # 1. Ignore 1-syllable filler noises / thinking pauses ('आ', 'uh', 'um') without wasting LLM calls
+    if _is_filler_noise(user_text):
+        logger.info("Bolna ignoring filler noise | session=%s | text=%r", sess.session_id, user_text)
+        if sess.completed:
+            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
+        return _REPEAT_PROMPT.get(sess.lang_code, _REPEAT_PROMPT["en"]), None
+
+    # 2. Normalize Bolna DTMF keypad input (e.g. '2#', '[DTMF: 2]', '0#')
     dtmf_digit = _extract_dtmf_digit(user_text)
     clean_input = dtmf_digit if dtmf_digit is not None else user_text
 
@@ -656,8 +690,10 @@ async def bolna_chat_completions(request: Request):
         "Bolna IN | session=%s | stage=%s | msgs=%d | user_text=%r | tools=%s",
         sess.session_id, sess.stage, len(non_sys_msgs), user_text, tool_names,
     )
-    reply, action = await _handle_bolna_turn(sess, user_text)
-    _index_session_after_reply(sess, non_sys_msgs, reply)
+    # Serialize concurrent/overlapping Bolna requests on the same call so dm.memory can never race
+    async with sess.lock:
+        reply, action = await _handle_bolna_turn(sess, user_text)
+        _index_session_after_reply(sess, non_sys_msgs, reply)
 
     invoked_tool: str | None = None
     if action == "transfer":

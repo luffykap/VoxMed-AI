@@ -482,6 +482,28 @@ class ConversationOrchestrator:
                     self._sync_hospital(user_text)
                     break
 
+        # Validate any extracted doctor against actual hospital roster to block STT/LLM hallucinations (e.g. "Dr. King")
+        extracted_doc = self.memory.entities.get("doctor")
+        if extracted_doc and entities.get("doctor"):
+            try:
+                from database import get_connection
+                from services.appointments import _get_doctor_id
+                _conn = get_connection()
+                try:
+                    _cur = _conn.cursor()
+                    _cur.execute("SELECT 1 FROM Doctors LIMIT 1")
+                    has_roster = _cur.fetchone() is not None
+                    if has_roster and _get_doctor_id(extracted_doc, _cur, hospital_id=self.hospital_id) is None:
+                        logger.warning(
+                            "Discarding hallucinated/unknown doctor %r (not found in hospital_id=%s)",
+                            extracted_doc, self.hospital_id,
+                        )
+                        self.memory.entities.pop("doctor", None)
+                finally:
+                    _conn.close()
+            except Exception as _doc_exc:
+                logger.debug("Doctor validation skipped: %s", _doc_exc)
+
         # Derive medical_need in Python — LLM never decides this
         if any(self.memory.entities.get(k) for k in ("doctor", "department", "symptoms")):
             self.memory.entities["medical_need"] = True
@@ -739,9 +761,10 @@ class ConversationOrchestrator:
                 backend_result = {"success": False, "message": msg}
                 self._finished = False
             else:
-                # Slot unavailable — search for alternatives (Problem 5)
+                # Slot unavailable — search for closest alternatives (Problem 5)
                 requested_date = ents.get("date")
-                alternatives = self._find_alternative_slots(requested_date)
+                requested_time = ents.get("time")
+                alternatives = self._find_alternative_slots(requested_date, requested_time=requested_time)
                 if alternatives:
                     is_same_date = all(a['slot_date'] == requested_date for a in alternatives)
                     
@@ -932,10 +955,10 @@ class ConversationOrchestrator:
         if not dept:
             dept = config.DEFAULT_DEPARTMENT
 
-        # Try to book a dry-run check via the existing slot search
-        alternatives = self._find_alternative_slots(date)
+        # Fetch ALL free slots on the requested date first so we never miss a valid later-hour slot (e.g. 11:00)
+        all_day_slots = self._find_alternative_slots(date, requested_time=time, limit=None)
 
-        # Check if any alternative exactly matches the requested date+time+doctor
+        # Check if any free slot on this date exactly matches the requested date+time(+doctor)
         if doctor:
             # User picked a specific doctor — verify THAT doctor has the slot
             def _doc_match(req: str, act: str) -> bool:
@@ -947,7 +970,7 @@ class ConversationOrchestrator:
                 return difflib.SequenceMatcher(None, r, a).ratio() > 0.6
 
             exact_match = False
-            for a in alternatives:
+            for a in all_day_slots:
                 if (a["slot_date"] == date and a["slot_time"] == time and 
                     _doc_match(doctor, a.get("doctor_name", ""))):
                     exact_match = True
@@ -958,11 +981,14 @@ class ConversationOrchestrator:
             # No doctor preference — any matching date+time is fine
             exact_match = any(
                 a["slot_date"] == date and a["slot_time"] == time
-                for a in alternatives
+                for a in all_day_slots
             )
 
         if exact_match:
             return None  # Slot is free — no redirect needed
+
+        # Pick top 3 closest alternatives (preferring distinct times around requested_time)
+        alternatives = self._rank_closest_alternatives(all_day_slots, requested_time=time, limit=3)
 
         # Slot unavailable — surface alternatives immediately
         if alternatives:
@@ -1003,8 +1029,61 @@ class ConversationOrchestrator:
             self.memory.language,
         )
 
-    def _find_alternative_slots(self, requested_date: str | None = None) -> list[dict]:
-        """Search for alternatives on the requested date first, then the next 7 days."""
+    @staticmethod
+    def _hhmm_to_minutes(hhmm: str | None) -> int | None:
+        if not hhmm:
+            return None
+        try:
+            parts = str(hhmm).strip().split(":")
+            return int(parts[0]) * 60 + int(parts[1])
+        except Exception:
+            return None
+
+    def _rank_closest_alternatives(
+        self,
+        slots: list[dict],
+        requested_time: str | None = None,
+        limit: int = 3,
+    ) -> list[dict]:
+        """Rank free slots by proximity to requested_time, preferring distinct times first."""
+        if not slots:
+            return []
+        req_min = self._hhmm_to_minutes(requested_time)
+        if req_min is None:
+            return slots[:limit]
+
+        def _dist(s: dict) -> tuple[int, str, str]:
+            sm = self._hhmm_to_minutes(s.get("slot_time"))
+            diff = abs(sm - req_min) if sm is not None else 9999
+            return (diff, str(s.get("slot_date", "")), str(s.get("slot_time", "")))
+
+        ranked = sorted(slots, key=_dist)
+        # Prefer distinct (date, time) pairs so asking for 10:30 suggests 10:00, 11:00, 12:00 rather than 3x 10:00
+        picked: list[dict] = []
+        seen_times: set[tuple[str, str]] = set()
+        leftovers: list[dict] = []
+        for s in ranked:
+            key = (str(s.get("slot_date", "")), str(s.get("slot_time", "")))
+            if key not in seen_times:
+                seen_times.add(key)
+                picked.append(s)
+            else:
+                leftovers.append(s)
+            if len(picked) >= limit:
+                break
+        for s in leftovers:
+            if len(picked) >= limit:
+                break
+            picked.append(s)
+        return picked[:limit]
+
+    def _find_alternative_slots(
+        self,
+        requested_date: str | None = None,
+        requested_time: str | None = None,
+        limit: int | None = 3,
+    ) -> list[dict]:
+        """Search for alternatives on the requested date first (closest to requested_time), then the next 7 days."""
         from database import get_connection, _adapt_sql, _adapt_params
         from datetime import date as _date, timedelta, datetime
 
@@ -1035,7 +1114,7 @@ class ConversationOrchestrator:
         
         start_date_str = requested_date if requested_date else _date.today().isoformat()
         
-        # 1. Search on the requested date first
+        # 1. Search ALL free slots on the requested date first (so closest times & exact matches are never missed)
         cursor.execute(
             _adapt_sql("""
             SELECT s.slot_date, s.slot_time, doc.name AS doctor_name
@@ -1045,7 +1124,6 @@ class ConversationOrchestrator:
               AND  s.slot_date = ?
               AND  s.is_booked = 0
             ORDER BY s.slot_time
-            LIMIT 3
             """),
             _adapt_params([dept_id, start_date_str]),
         )
@@ -1054,6 +1132,8 @@ class ConversationOrchestrator:
             
         if alternatives:
             conn.close()
+            if limit is not None:
+                alternatives = self._rank_closest_alternatives(alternatives, requested_time=requested_time, limit=limit)
             logger.info("Alternative slots found on requested date: %d for dept=%s", len(alternatives), dept)
             return alternatives
 

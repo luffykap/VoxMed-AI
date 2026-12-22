@@ -344,5 +344,70 @@ def test_bolna_language_stays_locked_on_dates_times_and_whisper_script(client):
     assert seen_langs == ["English", "English", "English"]
 
 
+def test_bolna_ignores_filler_noise_without_llm_call(client):
+    # Setup Telugu session at Apollo Hospital
+    client.post("/v1/chat/completions", json={"model": "voxmed-ai", "call_id": "bolna_filler", "messages": [{"role": "user", "content": "dtmf_number: 4"}]})
+    client.post("/v1/chat/completions", json={"model": "voxmed-ai", "call_id": "bolna_filler", "messages": [{"role": "user", "content": "dtmf_number: 1"}]})
+
+    called = []
+    async def fail_if_called(self, text: str) -> str:
+        called.append(text)
+        return "should not run"
+
+    with patch.object(bolna_routes.ConversationOrchestrator, "process", new=fail_if_called):
+        for noise in ("आ", "uh", "hmm", "a"):
+            r = client.post("/v1/chat/completions", json={"model": "voxmed-ai", "call_id": "bolna_filler", "messages": [{"role": "user", "content": noise}]})
+            assert r.status_code == 200
+            assert "వింటున్నాను" in r.json()["choices"][0]["message"]["content"]
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_hallucinated_doctor_discarded_and_closest_slots_ranked():
+    from datetime import date, timedelta
+    import database
+    from processing.orchestrator import ConversationOrchestrator
+    from services import llm_client
+
+    # Seed Apollo Hospital with real General Medicine doctors at 09:00, 10:00, 11:00, 12:00
+    conn = database.get_connection()
+    cur = conn.cursor()
+    cur.execute("INSERT OR IGNORE INTO Departments (name, hospital_id) VALUES ('General Medicine', 1)")
+    dept_id = cur.execute("SELECT id FROM Departments WHERE name = 'General Medicine' AND hospital_id = 1").fetchone()["id"]
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    for doc_name in ("Dr. Deepti", "Dr. Meera", "Dr. Rahul"):
+        cur.execute("INSERT INTO Doctors (name, department_id, hospital_id) VALUES (?, ?, 1)", (doc_name, dept_id))
+        doc_id = cur.lastrowid
+        for t in ("09:00", "10:00", "11:00", "12:00"):
+            cur.execute("INSERT OR IGNORE INTO Slots (doctor_id, slot_date, slot_time, is_booked) VALUES (?, ?, ?, 0)", (doc_id, tomorrow, t))
+    conn.commit()
+    conn.close()
+
+    dm = ConversationOrchestrator(language="English", hospital_id=1, hospital_name="Apollo Hospital")
+
+    # 1. Hallucinated "Dr. King" from garbled STT must be discarded and NOT satisfy medical_need
+    async def fake_understand_hallucinated(memory, text, detect_intent=True):
+        return {"intent": "book_appointment", "entities": {"doctor": "Dr. King"}, "confidence": 0.9}
+
+    with patch.object(llm_client, "understand", side_effect=fake_understand_hallucinated):
+        reply = await dm.process("माकू हिड्डे king का")
+    assert dm.memory.entities.get("doctor") is None
+    assert dm.memory.entities.get("medical_need") is None
+    assert "symptoms" in reply.lower()
+
+    # 2. Asking for 11:00 when 3 doctors have 09:00 free MUST be recognized as exact match (returns None!)
+    dm.memory.entities.update({"department": "General Medicine", "date": tomorrow, "time": "11:00", "medical_need": True})
+    check_11 = await dm._check_slot_before_name()
+    assert check_11 is None  # 11:00 is genuinely free!
+
+    # 3. Asking for 10:30 (half-hour) -> closest ranked alternatives MUST be 10:00, 11:00 (closest to 10:30, NOT 3x 09:00!)
+    alts = dm._find_alternative_slots(tomorrow, requested_time="10:30", limit=3)
+    alt_times = [a["slot_time"] for a in alts]
+    assert "10:00" in alt_times
+    assert "11:00" in alt_times
+    assert alt_times[:2] in (["10:00", "11:00"], ["11:00", "10:00"])
+
+
+
 
 
