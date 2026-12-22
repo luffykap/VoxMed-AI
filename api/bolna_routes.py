@@ -159,15 +159,27 @@ _INITIAL_GREETING = (
 )
 
 _DTMF_PATTERN = re.compile(
-    r"^(?:\[?\s*(?:dtmf|keypad|digit|pressed|user\s+pressed)\s*[:=-]?\s*)?([0-9])\s*[#*]?\s*\]?[\s.,!?]*$",
+    r"^(?:\[?\s*(?:dtmf|keypad|digit|pressed|user\s+pressed|dtmf\s+input|dtmf\s+digits?|user\s+entered(?:\s+dtmf)?(?:\s+digits?)?)\s*[:=-]?\s*)?([0-9])+[#*]?\s*\]?[\s.,!?]*$",
     re.IGNORECASE,
 )
 
 
 def _extract_dtmf_digit(text: str) -> str | None:
-    """Extract a single 0-9 keypad digit from Bolna DTMF payloads like '2', '2#', or '[DTMF: 2]'."""
-    m = _DTMF_PATTERN.match((text or "").strip())
-    return m.group(1) if m else None
+    """Extract a 0-9 keypad digit from any Bolna DTMF payload ('2', '2#', '[DTMF: 2]', 'DTMF digits: 2', '<dtmf>2</dtmf>')."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    # Strip optional XML-like tags e.g. <dtmf>2</dtmf>
+    cleaned = re.sub(r"<[^>]+>", " ", raw).strip()
+    m = _DTMF_PATTERN.match(cleaned)
+    if m:
+        return m.group(1)
+    # Catch phrasing like "the user pressed 2 on the keypad" or "dtmf received: 2#"
+    if any(k in cleaned.lower() for k in ("dtmf", "keypad", "pressed")):
+        dm = re.search(r"\b([0-9])\b|([0-9])[#*]", cleaned)
+        if dm:
+            return dm.group(1) or dm.group(2)
+    return None
 
 _LANG_ONLY_PATTERN = re.compile(
     r"^(?:i\s+want|select|choose|speak|in|please|press|number|option)?\s*"
@@ -602,6 +614,15 @@ async def bolna_chat_completions(request: Request):
             break
 
     sess = _get_or_create_session(request, body, non_sys_msgs)
+    tool_names = [
+        (t.get("function") or {}).get("name")
+        for t in (tools or [])
+        if isinstance(t, dict)
+    ]
+    logger.info(
+        "Bolna IN | session=%s | stage=%s | msgs=%d | user_text=%r | tools=%s",
+        sess.session_id, sess.stage, len(non_sys_msgs), user_text, tool_names,
+    )
     reply, action = await _handle_bolna_turn(sess, user_text)
     _index_session_after_reply(sess, non_sys_msgs, reply)
 
