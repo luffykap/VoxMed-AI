@@ -367,6 +367,33 @@ def format_confirmation_message(
     return "\n".join(lines)
 
 
+async def _send_green_api_message(
+    *,
+    recipient_e164: str,
+    body: str,
+    id_instance: str,
+    api_token: str,
+    api_url: str = "https://api.green-api.com",
+) -> tuple[bool, str]:
+    """POST a full custom WhatsApp message via Green-API. Returns (ok, idMessage_or_error)."""
+    base = (api_url or "https://api.green-api.com").strip().rstrip("/")
+    url = f"{base}/waInstance{id_instance}/sendMessage/{api_token}"
+    chat_id = f"{recipient_e164.lstrip('+')}@c.us"
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            resp = await client.post(
+                url,
+                json={"chatId": chat_id, "message": body},
+                headers={"Content-Type": "application/json"},
+            )
+        if 200 <= resp.status_code < 300:
+            data = resp.json()
+            return True, str(data.get("idMessage", "sent"))
+        return False, f"Green-API error {resp.status_code}: {resp.text[:200]}"
+    except Exception as exc:
+        return False, f"Green-API network error: {exc}"
+
+
 async def _send_twilio_message(
     *,
     to: str,
@@ -374,14 +401,20 @@ async def _send_twilio_message(
     body: str,
     account_sid: str,
     auth_token: str,
+    content_sid: str | None = None,
 ) -> tuple[bool, str]:
     """POST one message via Twilio REST API. Returns (ok, sid_or_error)."""
     url = _TWILIO_MESSAGES_URL.format(sid=account_sid)
+    form_data: dict[str, str] = {"To": to, "From": from_}
+    if content_sid:
+        form_data["ContentSid"] = content_sid
+    else:
+        form_data["Body"] = body
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 url,
-                data={"To": to, "From": from_, "Body": body},
+                data=form_data,
                 auth=(account_sid, auth_token),
             )
         if 200 <= resp.status_code < 300:
@@ -437,13 +470,21 @@ async def send_confirmation(
 
     sid = (os.getenv("TWILIO_ACCOUNT_SID") or config.TWILIO_ACCOUNT_SID or "").strip()
     token = (os.getenv("TWILIO_AUTH_TOKEN") or config.TWILIO_AUTH_TOKEN or "").strip()
-    if not sid or not token:
-        logger.warning("Notification skipped (%s): TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN missing", event)
-        return {"sent": False, "skipped": True, "reason": "missing_twilio_credentials", "channels": [], "errors": []}
+    has_twilio = bool(sid and token)
+
+    green_id = (os.getenv("GREEN_API_ID_INSTANCE") or config.GREEN_API_ID_INSTANCE or "").strip()
+    green_token = (os.getenv("GREEN_API_TOKEN") or config.GREEN_API_TOKEN or "").strip()
+    green_url = (os.getenv("GREEN_API_URL") or config.GREEN_API_URL or "https://api.green-api.com").strip()
+    has_green_api = bool(green_id and green_token)
+
+    if not has_green_api and not has_twilio:
+        logger.warning("Notification skipped (%s): neither Green-API nor Twilio credentials configured", event)
+        return {"sent": False, "skipped": True, "reason": "missing_notification_credentials", "channels": [], "errors": []}
 
     wa_from = (os.getenv("TWILIO_WHATSAPP_FROM") or config.TWILIO_WHATSAPP_FROM or "whatsapp:+14155238886").strip()
     if wa_from and not wa_from.lower().startswith("whatsapp:"):
         wa_from = f"whatsapp:{wa_from}"
+    wa_content_sid = (os.getenv("TWILIO_WHATSAPP_CONTENT_SID") or config.TWILIO_WHATSAPP_CONTENT_SID or "").strip() or None
     sms_from = (os.getenv("TWILIO_PHONE_NUMBER") or config.TWILIO_PHONE_NUMBER or "").strip()
 
     body = format_confirmation_message(
@@ -462,7 +503,29 @@ async def send_confirmation(
     sent_channels: list[dict[str, str]] = []
     errors: list[str] = []
 
-    async def _try_whatsapp() -> bool:
+    async def _try_green_api() -> bool:
+        if not has_green_api:
+            errors.append("greenapi: GREEN_API_ID_INSTANCE or GREEN_API_TOKEN not configured")
+            return False
+        ok, info = await _send_green_api_message(
+            recipient_e164=recipient,
+            body=body,
+            id_instance=green_id,
+            api_token=green_token,
+            api_url=green_url,
+        )
+        if ok:
+            sent_channels.append({"channel": "whatsapp_greenapi", "sid": info})
+            logger.info("Green-API WhatsApp confirmation sent | event=%s | to=%s | id=%s", event, mask_phone(recipient), info)
+            return True
+        errors.append(f"greenapi: {info}")
+        logger.warning("Green-API WhatsApp confirmation failed | event=%s | to=%s | %s", event, mask_phone(recipient), info)
+        return False
+
+    async def _try_twilio_whatsapp() -> bool:
+        if not has_twilio:
+            errors.append("whatsapp: TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN not configured")
+            return False
         if not wa_from:
             errors.append("whatsapp: TWILIO_WHATSAPP_FROM not configured")
             return False
@@ -472,16 +535,30 @@ async def send_confirmation(
             body=body,
             account_sid=sid,
             auth_token=token,
+            content_sid=wa_content_sid,
         )
         if ok:
             sent_channels.append({"channel": "whatsapp", "sid": info})
-            logger.info("WhatsApp confirmation sent | event=%s | to=%s | sid=%s", event, mask_phone(recipient), info)
+            logger.info("Twilio WhatsApp confirmation sent | event=%s | to=%s | sid=%s", event, mask_phone(recipient), info)
             return True
         errors.append(f"whatsapp: {info}")
-        logger.warning("WhatsApp confirmation failed | event=%s | to=%s | %s", event, mask_phone(recipient), info)
+        logger.warning("Twilio WhatsApp confirmation failed | event=%s | to=%s | %s", event, mask_phone(recipient), info)
         return False
 
+    async def _try_whatsapp() -> bool:
+        # Prefer Green-API when configured (supports full custom multilingual text without trial template locks)
+        if has_green_api:
+            if await _try_green_api():
+                return True
+            if has_twilio:
+                return await _try_twilio_whatsapp()
+            return False
+        return await _try_twilio_whatsapp()
+
     async def _try_sms() -> bool:
+        if not has_twilio:
+            errors.append("sms: TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN not configured")
+            return False
         if not sms_from:
             errors.append("sms: TWILIO_PHONE_NUMBER not configured")
             return False
@@ -500,7 +577,9 @@ async def send_confirmation(
         logger.warning("SMS confirmation failed | event=%s | to=%s | %s", event, mask_phone(recipient), info)
         return False
 
-    if channel == "whatsapp":
+    if channel in ("greenapi", "green_api", "green-api"):
+        await _try_green_api()
+    elif channel == "whatsapp":
         await _try_whatsapp()
     elif channel == "sms":
         await _try_sms()

@@ -117,7 +117,7 @@ async def test_send_confirmation_channels_and_auto_fallback(monkeypatch):
 
     calls: list[dict] = []
 
-    async def fake_send(*, to, from_, body, account_sid, auth_token):
+    async def fake_send(*, to, from_, body, account_sid, auth_token, content_sid=None):
         calls.append({"to": to, "from_": from_, "body": body})
         return True, "SM_FAKE_123"
 
@@ -159,7 +159,7 @@ async def test_send_confirmation_channels_and_auto_fallback(monkeypatch):
     # 3. Auto mode: WhatsApp fails -> falls back to SMS automatically
     calls.clear()
 
-    async def fake_wa_fail_sms_ok(*, to, from_, body, account_sid, auth_token):
+    async def fake_wa_fail_sms_ok(*, to, from_, body, account_sid, auth_token, content_sid=None):
         calls.append({"to": to, "from_": from_})
         if to.startswith("whatsapp:"):
             return False, "Twilio error 63015: not in sandbox"
@@ -382,4 +382,49 @@ def test_admin_notifications_test_endpoint(monkeypatch):
     assert captured["phone"] == "+919876543210"
     assert captured["language"] == "Kannada"
     assert captured["channel_override"] == "whatsapp"
+
+
+@pytest.mark.asyncio
+async def test_send_confirmation_via_green_api_without_twilio(monkeypatch):
+    # Even with Twilio credentials cleared, Green-API sends full custom multilingual WhatsApp confirmations
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "")
+    monkeypatch.setenv("GREEN_API_ID_INSTANCE", "7105123456")
+    monkeypatch.setenv("GREEN_API_TOKEN", "fake_green_token")
+    monkeypatch.setenv("GREEN_API_URL", "https://7105.api.greenapi.com")
+    monkeypatch.setenv("NOTIFY_CHANNEL", "whatsapp")
+
+    sent_payloads: list[dict] = []
+
+    async def fake_green_send(*, recipient_e164, body, id_instance, api_token, api_url):
+        sent_payloads.append({
+            "recipient_e164": recipient_e164,
+            "body": body,
+            "id_instance": id_instance,
+            "api_url": api_url,
+        })
+        return True, "GREEN_MSG_999"
+
+    monkeypatch.setattr(notifications, "_send_green_api_message", fake_green_send)
+
+    res = await notifications.send_confirmation(
+        event="booked",
+        phone="+917458948639",
+        language="Hindi",
+        patient_name="Kapil",
+        hospital="Fortis Hospital",
+        doctor="Dr. Sharma",
+        department="Orthopedics",
+        date="2026-12-23",
+        time="10:00",
+        appointment_id=55,
+    )
+    assert res["sent"] is True
+    assert res["channels"] == [{"channel": "whatsapp_greenapi", "sid": "GREEN_MSG_999"}]
+    assert len(sent_payloads) == 1
+    assert sent_payloads[0]["recipient_e164"] == "+917458948639"
+    assert "Fortis Hospital" in sent_payloads[0]["body"]
+    assert "Dr. Sharma" in sent_payloads[0]["body"]
+    assert "#VM-55" in sent_payloads[0]["body"]
+
 

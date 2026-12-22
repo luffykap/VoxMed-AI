@@ -240,11 +240,17 @@ TWILIO_AUTH_TOKEN:   str = os.getenv("TWILIO_AUTH_TOKEN",   "")
 TWILIO_PHONE_NUMBER: str = os.getenv("TWILIO_PHONE_NUMBER", "")
 
 # ── Confirmation Notifications (WhatsApp / SMS) ───────────────
-# NOTIFY_CHANNEL: "whatsapp" (default), "sms", "both", "auto" (WhatsApp then SMS fallback), or "off"
-NOTIFY_CHANNEL:        str = os.getenv("NOTIFY_CHANNEL",        "whatsapp").strip().lower()
-TWILIO_WHATSAPP_FROM:  str = os.getenv("TWILIO_WHATSAPP_FROM",  "whatsapp:+14155238886")
-NOTIFY_FALLBACK_PHONE: str = os.getenv("NOTIFY_FALLBACK_PHONE", "")
-BOLNA_AGENT_NUMBER:    str = os.getenv("BOLNA_AGENT_NUMBER",    "")
+# NOTIFY_CHANNEL: "greenapi", "whatsapp" (default), "sms", "both", "auto", or "off"
+NOTIFY_CHANNEL:              str = os.getenv("NOTIFY_CHANNEL",              "whatsapp").strip().lower()
+TWILIO_WHATSAPP_FROM:        str = os.getenv("TWILIO_WHATSAPP_FROM",        "whatsapp:+14155238886")
+TWILIO_WHATSAPP_CONTENT_SID: str = os.getenv("TWILIO_WHATSAPP_CONTENT_SID", "")
+NOTIFY_FALLBACK_PHONE:       str = os.getenv("NOTIFY_FALLBACK_PHONE",       "")
+BOLNA_AGENT_NUMBER:          str = os.getenv("BOLNA_AGENT_NUMBER",          "")
+
+# Green-API (free Developer WhatsApp instance — full custom multilingual confirmations)
+GREEN_API_ID_INSTANCE:       str = os.getenv("GREEN_API_ID_INSTANCE",       "")
+GREEN_API_TOKEN:             str = os.getenv("GREEN_API_TOKEN",             "")
+GREEN_API_URL:               str = os.getenv("GREEN_API_URL",               "https://api.green-api.com")
 
 # ── Cloud STT — OpenAI Whisper API (Phase 10) ─────────────────
 # If OPENAI_API_KEY is set, processing/stt.py uses the Whisper API
