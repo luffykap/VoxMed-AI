@@ -225,3 +225,38 @@ def test_bolna_no_loop_after_completion_and_hangup_support(client):
     verdict = json.loads(r4.json()["choices"][0]["message"]["content"])
     assert verdict["hangup"] == "Yes"
 
+
+def test_bolna_language_first_and_emergency_transfer_tool(client):
+    # Turn 1: Caller picks Hindi first -> asks hospital in Hindi
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_lang_1",
+            "messages": [{"role": "user", "content": "Hindi"}],
+        },
+    )
+    assert r1.status_code == 200
+    reply1 = r1.json()["choices"][0]["message"]["content"]
+    assert "अपोलो" in reply1
+
+    # Turn 2: Caller says Emergency -> invokes Bolna transfer_call tool!
+    transfer_tools = [{"type": "function", "function": {"name": "transfer_call", "parameters": {}}}]
+    r_em = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_em_transfer_1",
+            "tools": transfer_tools,
+            "messages": [{"role": "user", "content": "Emergency"}],
+        },
+    )
+    assert r_em.status_code == 200
+    choice = r_em.json()["choices"][0]
+    assert "receptionist" in choice["message"]["content"].lower()
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"]["tool_calls"][0]["function"]["name"] == "transfer_call"
+
+

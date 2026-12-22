@@ -51,6 +51,7 @@ class _BolnaSession:
     session_id: str
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
+    stage: str = "language"  # language -> hospital -> conversation
     language: str = "English"
     lang_code: str = "en"
     hospital_id: int | None = None
@@ -100,7 +101,7 @@ def _cleanup_expired_sessions() -> None:
 
 
 def _detect_language(text: str, current_lang: str, current_code: str) -> tuple[str, str]:
-    """Detect Indian language from native Unicode script or explicit language request."""
+    """Detect Indian language from native Unicode script, keypad digit, or explicit language name."""
     if not text:
         return current_lang, current_code
     # Native Unicode script ranges
@@ -111,14 +112,14 @@ def _detect_language(text: str, current_lang: str, current_code: str) -> tuple[s
     if re.search(r"[\u0C00-\u0C7F]", text):
         return "Telugu", "te"
 
-    lo = text.lower()
-    if re.search(r"\b(hindi|हिंदी|हिन्दी|hinglish)\b", lo):
+    lo = text.lower().strip()
+    if re.search(r"\b(hindi|हिंदी|हिन्दी|hinglish|2|two)\b", lo):
         return "Hindi", "hi"
-    if re.search(r"\b(kannada|ಕನ್ನಡ)\b", lo):
+    if re.search(r"\b(kannada|canara|ಕನ್ನಡ|3|three)\b", lo):
         return "Kannada", "kn"
-    if re.search(r"\b(telugu|తెలుగు)\b", lo):
+    if re.search(r"\b(telugu|తెలుగు|4|four)\b", lo):
         return "Telugu", "te"
-    if re.search(r"\benglish\b", lo):
+    if re.search(r"\b(english|1|one)\b", lo):
         return "English", "en"
 
     return current_lang, current_code
@@ -144,12 +145,29 @@ _ASK_HOSPITAL_PROMPT = {
     "te": "మీరు ఏ ఆసుపత్రిని సందర్శించాలనుకుంటున్నారు: అపోలో హాస్పిటల్, మణిపాల్ హాస్పిటల్, లేదా ఫోర్టిస్ హాస్పిటల్?",
 }
 
-_EMERGENCY_REPLY = {
-    "en": "This sounds like a medical emergency. Please hang up immediately and dial 112 or 108 for emergency ambulance services.",
-    "hi": "यह मेडिकल इमरजेंसी लगती है। कृपया तुरंत कॉल काटें और आपातकालीन एम्बुलेंस के लिए 112 या 108 डायल करें।",
-    "kn": "ಇದು ವೈದ್ಯಕೀಯ ತುರ್ತುಸ್ಥಿತಿಯಂತೆ ತೋರುತ್ತದೆ. ದಯವಿಟ್ಟು ತಕ್ಷಣ ಕರೆ ಕಡಿತಗೊಳಿಸಿ 112 ಅಥವಾ 108 ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
-    "te": "ఇది వైద్య అత్యవసర పరిస్థితిలా ఉంది. దయచేసి వెంటనే కాల్ కట్ చేసి 112 లేదా 108 కి డయల్ చేయండి.",
+_EMERGENCY_TRANSFER_REPLY = {
+    "en": "Please hold while I connect you directly with our human receptionist. If the call does not connect, please dial 112 or 108 immediately.",
+    "hi": "कृपया लाइन पर बने रहें, मैं आपको सीधे हमारे रिसेप्शनिस्ट से जोड़ रहा हूं। यदि कॉल न लगे, तो कृपया तुरंत 112 या 108 डायल करें।",
+    "kn": "ದಯವಿಟ್ಟು ಹೋಲ್ಡ್ ಮಾಡಿ, ನಾನು ನಿಮ್ಮನ್ನು ನೇರವಾಗಿ ನಮ್ಮ ರಿಸೆಪ್ಷನಿಸ್ಟ್‌ಗೆ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇನೆ. ಕರೆ ಸಂಪರ್ಕವಾಗದಿದ್ದರೆ ತಕ್ಷಣ 112 ಅಥವಾ 108 ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
+    "te": "దయచేసి హోల్డ్ చేయండి, నేను మిమ్మల్ని నేరుగా మా రిసెప్షనిస్ట్‌తో కనెక్ట్ చేస్తున్నాను. కాల్ కనెక్ట్ కాకపోతే వెంటనే 112 లేదా 108 కి డయల్ చేయండి.",
 }
+
+_INITIAL_GREETING = (
+    "Welcome to VoxMed AI. If this is a medical emergency, say emergency to connect directly with "
+    "our human receptionist. Otherwise, please choose your language: say English, Hindi, Kannada, or Telugu."
+)
+
+_LANG_ONLY_PATTERN = re.compile(
+    r"^(?:i\s+want|select|choose|speak|in|please|press|number|option)?\s*"
+    r"(?:english|hindi|hinglish|kannada|canara|telugu|हिंदी|हिन्दी|ಕನ್ನಡ|తెలుగు|1|2|3|4|one|two|three|four)[\s.,!?]*$",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_LANG_CHOICE = re.compile(
+    r"\b(english|hindi|hinglish|kannada|canara|telugu|1|2|3|4|one|two|three|four)\b"
+    r"|(हिंदी|हिन्दी|ಕನ್ನಡ|తెలుగు)",
+    re.IGNORECASE,
+)
 
 _GOODBYE_SUFFIX = {
     "en": "Thank you for calling VoxMed AI. Goodbye!",
@@ -260,65 +278,80 @@ def _verify_bolna_bearer(request: Request) -> None:
         )
 
 
-async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, bool]:
-    """Process one spoken user turn through VoxMed AI's hospital router & orchestrator.
+async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, str | None]:
+    """Process one spoken user turn through VoxMed AI's exact 3-stage flow:
+      Stage 1 (language)     : Emergency transfer OR English/Hindi/Kannada/Telugu selection
+      Stage 2 (hospital)     : Localized Apollo / Manipal / Fortis selection
+      Stage 3 (conversation) : ConversationOrchestrator (book/reschedule/cancel/availability)
 
     Returns:
-        (reply_text, should_hangup)
+        (reply_text, action) where action is None | "hangup" | "transfer"
     """
     user_text = (user_text or "").strip()
     if not user_text:
         if sess.completed:
-            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
-        return (
-            "Hello! Welcome to VoxMed AI. Which hospital would you like to book with — "
-            "Apollo, Manipal, or Fortis Hospital?",
-            False,
-        )
+            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
+        return _INITIAL_GREETING, None
 
     # 1. Detect or update caller language
     sess.language, sess.lang_code = _detect_language(user_text, sess.language, sess.lang_code)
     if sess.dm is not None:
         sess.dm.memory.language = sess.language
 
-    # 2. If the operation already completed in this call, DO NOT loop back to hospital greeting!
+    # 2. If the operation already completed in this call, DO NOT loop back!
     if sess.completed:
         if _NEW_TASK_PATTERN.search(user_text):
-            # Caller explicitly asked for a second booking/action
             sess.completed = False
+            sess.stage = "hospital"
             sess.dm = None
             sess.hospital_id = None
             sess.hospital_name = None
             logger.info("Bolna caller requested another task | session=%s", sess.session_id)
-        else:
-            logger.info("Bolna call already completed — sending goodbye/hangup | session=%s | text=%r", sess.session_id, user_text)
-            return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
+            return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
+        logger.info("Bolna call already completed — sending goodbye/hangup | session=%s | text=%r", sess.session_id, user_text)
+        return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
 
-    # 3. Immediate emergency safety check
-    if _EMERGENCY_PATTERN.search(user_text):
-        logger.info("Bolna emergency phrase detected | session=%s | text=%r", sess.session_id, user_text)
+    # 3. Immediate Tier-1 Emergency Check (at ANY stage -> transfer to human receptionist!)
+    if _EMERGENCY_PATTERN.search(user_text) or user_text.strip() in ("0", "zero"):
+        logger.info("Bolna emergency triggered -> receptionist transfer | session=%s | text=%r", sess.session_id, user_text)
         sess.completed = True
-        return _EMERGENCY_REPLY.get(sess.lang_code, _EMERGENCY_REPLY["en"]), True
+        return _EMERGENCY_TRANSFER_REPLY.get(sess.lang_code, _EMERGENCY_TRANSFER_REPLY["en"]), "transfer"
 
     # 4. Farewell before any flow started
     if sess.dm is None and _FAREWELL_ONLY_PATTERN.search(user_text) and not resolve_hospital(user_text):
         sess.completed = True
-        return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), True
+        return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
 
     # 5. Simple connectivity test ping (e.g. Bolna 'Test' button sending 'Say hello')
     if sess.dm is None and re.fullmatch(r"(?:say\s+)?(?:hi|hello|hey|test|ping)[.!?]*", user_text.strip(), re.I):
-        return (
-            "Hello! Welcome to VoxMed AI. Which hospital would you like to book with — "
-            "Apollo Hospital, Manipal Hospital, or Fortis Hospital?",
-            False,
-        )
+        return _INITIAL_GREETING, None
 
-    # 6. Hospital resolution before starting ConversationOrchestrator
+    # 6. STAGE 1: Language selection (asks Hospital in chosen language next)
+    if sess.stage == "language":
+        matched_hosp = resolve_hospital(user_text)
+        if matched_hosp:
+            # Caller already named a hospital in Turn 1 — advance straight into Stage 2/3!
+            sess.stage = "hospital"
+        elif _LANG_ONLY_PATTERN.match(user_text) or _EXPLICIT_LANG_CHOICE.search(user_text) or re.search(r"[\u0900-\u097F\u0C00-\u0C7F\u0C80-\u0CFF]", user_text):
+            sess.stage = "hospital"
+            # If caller spoke a medical need in native script right away (not just a language word), remember it!
+            if not _LANG_ONLY_PATTERN.match(user_text):
+                sess.pending_utterance = user_text
+            logger.info("Bolna language selected | session=%s | lang=%s", sess.session_id, sess.language)
+            return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
+        else:
+            # Caller jumped straight into a medical symptom in English without naming a hospital
+            sess.stage = "hospital"
+            sess.pending_utterance = user_text
+            return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
+
+    # 7. STAGE 2: Hospital resolution before starting ConversationOrchestrator
     if sess.dm is None:
         matched_hosp = resolve_hospital(user_text)
         if matched_hosp:
             sess.hospital_id = matched_hosp["id"]
             sess.hospital_name = matched_hosp["name"]
+            sess.stage = "conversation"
             sess.dm = ConversationOrchestrator(
                 language=sess.language,
                 hospital_id=sess.hospital_id,
@@ -328,16 +361,13 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
                 "Bolna hospital resolved | session=%s | hospital=%s (id=%s) | lang=%s",
                 sess.session_id, sess.hospital_name, sess.hospital_id, sess.language,
             )
-            # If user previously stated a symptom before picking a hospital, process it now!
             if sess.pending_utterance:
                 combined = sess.pending_utterance
                 sess.pending_utterance = None
                 reply = await sess.dm.process(combined)
             elif _HOSPITAL_ONLY_PATTERN.match(user_text):
-                # User ONLY named the hospital (e.g. "Manipal Hospital")
-                return sess.dm.get_greeting(lang_code=sess.lang_code), False
+                return sess.dm.get_greeting(lang_code=sess.lang_code), None
             else:
-                # User named hospital AND stated symptoms/booking in one sentence
                 reply = await sess.dm.process(user_text)
 
             if sess.dm.is_finished:
@@ -345,32 +375,30 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
                 goodbye = _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"])
                 if "goodbye" not in reply.lower() and "अलविदा" not in reply:
                     reply = f"{reply.rstrip()} {goodbye}"
-                return reply, True
-            return reply, False
+                return reply, "hangup"
+            return reply, None
 
-        # User hasn't specified a hospital yet — save their medical request and ask which hospital
-        if not re.fullmatch(r"(?:english|hindi|kannada|telugu|yes|ok|okay)[.!?]*", user_text.strip(), re.I):
+        if not _LANG_ONLY_PATTERN.match(user_text) and not re.fullmatch(r"(?:yes|ok|okay)[.!?]*", user_text.strip(), re.I):
             sess.pending_utterance = user_text
-        return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), False
+        return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
 
-    # 7. Active conversation -> hand off directly to ConversationOrchestrator
+    # 8. STAGE 3: Active conversation -> ConversationOrchestrator
     reply = await sess.dm.process(user_text)
     logger.info(
         "Bolna turn | session=%s | hospital=%s | user=%r | reply=%r | finished=%s",
         sess.session_id, sess.hospital_name, user_text, reply, sess.dm.is_finished,
     )
     if sess.dm.is_finished:
-        # Mark call completed so we NEVER loop back into hospital selection or greeting!
         sess.completed = True
         goodbye = _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"])
         if "goodbye" not in reply.lower() and "अलविदा" not in reply and "ವಿದಾಯ" not in reply and "వీడ్కోలు" not in reply:
             reply = f"{reply.rstrip()} {goodbye}"
-        return reply, True
-    return reply, False
+        return reply, "hangup"
+    return reply, None
 
 
-def _find_hangup_tool_name(tools: list[dict] | None) -> str | None:
-    """Detect if Bolna passed an OpenAI hangup/end-call function tool in the request."""
+def _find_tool_name(tools: list[dict] | None, keywords: tuple[str, ...]) -> str | None:
+    """Detect if Bolna passed a matching OpenAI function tool (hangup or transfer) in the request."""
     if not isinstance(tools, list):
         return None
     for t in tools:
@@ -378,9 +406,17 @@ def _find_hangup_tool_name(tools: list[dict] | None) -> str | None:
             continue
         fn = t.get("function") if t.get("type") == "function" else t
         name = (fn or {}).get("name", "") if isinstance(fn, dict) else ""
-        if any(k in name.lower() for k in ("hangup", "hang_up", "end_call", "terminate", "disconnect")):
+        if any(k in name.lower() for k in keywords):
             return name
     return None
+
+
+def _find_hangup_tool_name(tools: list[dict] | None) -> str | None:
+    return _find_tool_name(tools, ("hangup", "hang_up", "end_call", "terminate", "disconnect"))
+
+
+def _find_transfer_tool_name(tools: list[dict] | None) -> str | None:
+    return _find_tool_name(tools, ("transfer", "forward", "receptionist", "escalate", "dial"))
 
 
 def _is_bolna_hangup_classifier(system_text: str, raw_messages: list[dict]) -> bool:
@@ -549,16 +585,20 @@ async def bolna_chat_completions(request: Request):
             break
 
     sess = _get_or_create_session(request, body, non_sys_msgs)
-    reply, should_hangup = await _handle_bolna_turn(sess, user_text)
+    reply, action = await _handle_bolna_turn(sess, user_text)
     _index_session_after_reply(sess, non_sys_msgs, reply)
 
-    hangup_tool = _find_hangup_tool_name(tools) if should_hangup else None
-    if hangup_tool:
-        logger.info("Bolna invoking hangup tool %r | session=%s", hangup_tool, sess.session_id)
+    invoked_tool: str | None = None
+    if action == "transfer":
+        invoked_tool = _find_transfer_tool_name(tools)
+    elif action == "hangup":
+        invoked_tool = _find_hangup_tool_name(tools)
+    if invoked_tool:
+        logger.info("Bolna invoking tool %r (action=%s) | session=%s", invoked_tool, action, sess.session_id)
 
     if stream:
         return StreamingResponse(
-            _sse_generator(reply, model, hangup_tool_name=hangup_tool),
+            _sse_generator(reply, model, hangup_tool_name=invoked_tool),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -569,11 +609,11 @@ async def bolna_chat_completions(request: Request):
 
     msg_obj: dict[str, Any] = {"role": "assistant", "content": reply}
     finish_reason = "stop"
-    if hangup_tool:
+    if invoked_tool:
         msg_obj["tool_calls"] = [{
             "id": f"call_{uuid.uuid4().hex[:16]}",
             "type": "function",
-            "function": {"name": hangup_tool, "arguments": "{}"},
+            "function": {"name": invoked_tool, "arguments": "{}"},
         }]
         finish_reason = "tool_calls"
 
