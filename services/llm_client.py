@@ -142,6 +142,8 @@ _SYSTEM_EXTRACT_ENTITIES = (
     "- hospital: hospital name if mentioned or changed (e.g. 'Apollo Hospital', 'Manipal Hospital', 'Fortis Hospital').\n"
     "- intent_switch=true ONLY if user explicitly abandons current goal ('cancel instead', 'forget it').\n"
     "- doctor: 'Dr. Lastname' format ONLY if the user explicitly says 'Dr.' or 'doctor' followed by a person's name. NEVER guess a doctor from garbled text or symptoms.\n"
+    "- symptoms: list of medical symptom strings in English if mentioned (e.g. [\"back pain\"], [\"fever\", \"cough\"], [\"headache\"]).\n"
+    "- department: medical department name if stated or directly named (e.g. 'Orthopedics', 'Cardiology', 'General Medicine', 'Dermatology', 'ENT', 'Neurology', 'Ophthalmology', 'Gastroenterology').\n"
     "- date: YYYY-MM-DD. time: HH:MM 24h. If user says 'anytime' or 'whichever', extract 'ANY'. If they ask about general dates, extract 'ANY' for date.\n"
     "  IMPORTANT: explicitly resolve relative words like 'tomorrow', 'next week', 'monday' into YYYY-MM-DD using Today ({today}) as the reference. Ignore past dates.\n"
     "  Also resolve regional/phonetic words in any script: 'kal'/'कल'/'repu'/'रेपू'/'రేపు'/'naale'/'नाले'/'ನಾಳೆ' = tomorrow; 'aaj'/'आज'/'ee roju'/'ivattu' = today.\n"
@@ -406,6 +408,10 @@ async def understand(
         for old_key, new_key in aliases.items():
             if old_key in entities and new_key not in entities:
                 entities[new_key] = entities.pop(old_key)
+
+        # Normalize string symptoms -> list[str] so downstream code always iterates cleanly
+        if isinstance(entities.get("symptoms"), str) and entities["symptoms"].strip():
+            entities["symptoms"] = [entities["symptoms"].strip()]
 
         result["entities"] = entities
 

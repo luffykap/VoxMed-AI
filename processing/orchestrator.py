@@ -506,6 +506,29 @@ class ConversationOrchestrator:
             except Exception as _doc_exc:
                 logger.debug("Doctor validation skipped: %s", _doc_exc)
 
+        # Deterministic symptom & department fallback if LLM missed a known symptom in user_text
+        if self.memory.intent == "book_appointment" and not self.memory.entities.get("symptoms"):
+            low_text = user_text.lower()
+            matched_symptoms: list[str] = []
+            best_dept: str | None = None
+            best_prio = -1
+            for symp, (dept_name, prio) in sorted(
+                config.SYMPTOM_TO_DEPARTMENT.items(), key=lambda kv: -len(kv[0])
+            ):
+                if re.search(rf"\b{re.escape(symp)}\b", low_text):
+                    matched_symptoms.append(symp)
+                    if prio > best_prio:
+                        best_prio = prio
+                        best_dept = dept_name
+            if matched_symptoms:
+                self.memory.entities["symptoms"] = matched_symptoms
+                if not self.memory.entities.get("department") and best_dept:
+                    self.memory.entities["department"] = best_dept
+                logger.info(
+                    "Deterministic symptom fallback matched | symptoms=%s | dept=%s",
+                    matched_symptoms, best_dept,
+                )
+
         # Derive medical_need in Python — LLM never decides this
         if any(self.memory.entities.get(k) for k in ("doctor", "department", "symptoms")):
             self.memory.entities["medical_need"] = True

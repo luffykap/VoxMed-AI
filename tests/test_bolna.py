@@ -408,6 +408,56 @@ async def test_hallucinated_doctor_discarded_and_closest_slots_ranked():
     assert alt_times[:2] in (["10:00", "11:00"], ["11:00", "10:00"])
 
 
+@pytest.mark.asyncio
+async def test_symptom_fallback_and_extract_prompt_include_symptoms():
+    from processing.orchestrator import ConversationOrchestrator
+    from services import llm_client
+
+    assert "symptoms:" in llm_client._SYSTEM_EXTRACT_ENTITIES
+    assert "department:" in llm_client._SYSTEM_EXTRACT_ENTITIES
+
+    dm = ConversationOrchestrator(language="English", hospital_id=3, hospital_name="Fortis Hospital")
+    dm.memory.intent = "book_appointment"
+
+    # Even if LLM returns empty entities for "i am having back pain", deterministic fallback captures it!
+    async def fake_understand_empty(memory, text, detect_intent=False):
+        return {"entities": {}, "intent_switch": False, "side_query": None}
+
+    with patch.object(llm_client, "understand", side_effect=fake_understand_empty):
+        reply = await dm.process("i am having back pain")
+
+    assert dm.memory.entities["symptoms"] == ["back pain"]
+    assert dm.memory.entities["department"] == "Orthopedics"
+    assert dm.memory.entities["medical_need"] is True
+    assert "date" in reply.lower() or "time" in reply.lower()
+
+
+def test_bolna_deduplicates_instant_punctuation_refinement(client):
+    client.post("/v1/chat/completions", json={"model": "voxmed-ai", "call_id": "bolna_dedup", "messages": [{"role": "user", "content": "dtmf_number: 1"}]})
+    client.post("/v1/chat/completions", json={"model": "voxmed-ai", "call_id": "bolna_dedup", "messages": [{"role": "user", "content": "dtmf_number: 3"}]})
+
+    calls = []
+
+    async def spy_process(self, text: str) -> str:
+        calls.append(text)
+        return "What symptoms are you experiencing?"
+
+    with patch.object(bolna_routes.ConversationOrchestrator, "process", new=spy_process):
+        r1 = client.post(
+            "/v1/chat/completions",
+            json={"model": "voxmed-ai", "call_id": "bolna_dedup", "messages": [{"role": "user", "content": "i want to book an appointment"}]},
+        )
+        r2 = client.post(
+            "/v1/chat/completions",
+            json={"model": "voxmed-ai", "call_id": "bolna_dedup", "messages": [{"role": "user", "content": "I want to book an appointment."}]},
+        )
+
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert calls == ["i want to book an appointment"]
+    assert r1.json()["choices"][0]["message"]["content"] == r2.json()["choices"][0]["message"]["content"]
+
+
+
 
 
 

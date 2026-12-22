@@ -64,6 +64,14 @@ class _BolnaSession:
     completed: bool = False
     keys: set[str] = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_turn_key: tuple[int, str] | None = None
+    last_turn_ts: float = 0.0
+    last_turn_reply: str = ""
+    last_turn_action: str | None = None
+
+
+def _dedup_norm(text: str) -> str:
+    return re.sub(r"[^\w\s]", "", (text or "").lower()).strip()
 
 
 # Maps multiple lookup keys (explicit call_id, prefix hashes) -> _BolnaSession
@@ -702,8 +710,26 @@ async def bolna_chat_completions(request: Request):
     )
     # Serialize concurrent/overlapping Bolna requests on the same call so dm.memory can never race
     async with sess.lock:
-        reply, action = await _handle_bolna_turn(sess, user_text)
-        _index_session_after_reply(sess, non_sys_msgs, reply)
+        turn_key = (len(non_sys_msgs), _dedup_norm(user_text))
+        now_ts = time.time()
+        if (
+            turn_key[1]
+            and sess.last_turn_key == turn_key
+            and (now_ts - sess.last_turn_ts) < 8.0
+            and sess.last_turn_reply
+        ):
+            logger.info(
+                "Bolna deduplicating identical turn | session=%s | msgs=%d | text=%r",
+                sess.session_id, len(non_sys_msgs), user_text,
+            )
+            reply, action = sess.last_turn_reply, sess.last_turn_action
+        else:
+            reply, action = await _handle_bolna_turn(sess, user_text)
+            sess.last_turn_key = turn_key
+            sess.last_turn_ts = time.time()
+            sess.last_turn_reply = reply
+            sess.last_turn_action = action
+            _index_session_after_reply(sess, non_sys_msgs, reply)
 
     invoked_tool: str | None = None
     if action == "transfer":
