@@ -139,10 +139,10 @@ _EMERGENCY_PATTERN = re.compile(
 )
 
 _ASK_HOSPITAL_PROMPT = {
-    "en": "Which hospital would you like to visit: Apollo Hospital, Manipal Hospital, or Fortis Hospital?",
-    "hi": "आप किस अस्पताल में अपॉइंटमेंट चाहते हैं: अपोलो हॉस्पिटल, मणिपाल हॉस्पिटल, या फोर्टिस हॉस्पिटल?",
-    "kn": "ನೀವು ಯಾವ ಆಸ್ಪತ್ರೆಗೆ ಭೇಟಿ ನೀಡಲು ಬಯಸುತ್ತೀರಿ: ಅಪೋಲೋ ಆಸ್ಪತ್ರೆ, ಮಣಿಪಾಲ್ ಆಸ್ಪತ್ರೆ, ಅಥವಾ ಫೋರ್ಟಿಸ್ ಆಸ್ಪತ್ರೆ?",
-    "te": "మీరు ఏ ఆసుపత్రిని సందర్శించాలనుకుంటున్నారు: అపోలో హాస్పిటల్, మణిపాల్ హాస్పిటల్, లేదా ఫోర్టిస్ హాస్పిటల్?",
+    "en": "Please select a hospital. Press 1 or say Apollo Hospital. Press 2 or say Manipal Hospital. Press 3 or say Fortis Hospital.",
+    "hi": "कृपया अस्पताल चुनें। अपोलो हॉस्पिटल के लिए 1 दबाएं या नाम बोलें। मणिपाल हॉस्पिटल के लिए 2 दबाएं या नाम बोलें। फोर्टिस हॉस्पिटल के लिए 3 दबाएं या नाम बोलें।",
+    "kn": "ದಯವಿಟ್ಟು ಆಸ್ಪತ್ರೆಯನ್ನು ಆಯ್ಕೆಮಾಡಿ. ಅಪೋಲೋ ಆಸ್ಪತ್ರೆಗಾಗಿ 1 ಒತ್ತಿರಿ ಅಥವಾ ಹೆಸರನ್ನು ಹೇಳಿ. ಮಣಿಪಾಲ್ ಆಸ್ಪತ್ರೆಗಾಗಿ 2 ಒತ್ತಿರಿ ಅಥವಾ ಹೆಸರನ್ನು ಹೇಳಿ. ಫೋರ್ಟಿಸ್ ಆಸ್ಪತ್ರೆಗಾಗಿ 3 ಒತ್ತಿರಿ ಅಥವಾ ಹೆಸರನ್ನು ಹೇಳಿ.",
+    "te": "దయచేసి ఆసుపత్రిని ఎంచుకోండి. అపోలో హాస్పిటల్ కోసం 1 నొక్కండి లేదా పేరు చెప్పండి. మణిపాల్ హాస్పిటల్ కోసం 2 నొక్కండి లేదా పేరు చెప్పండి. ఫోర్టిస్ హాస్పిటల్ కోసం 3 నొక్కండి లేదా పేరు చెప్పండి.",
 }
 
 _EMERGENCY_TRANSFER_REPLY = {
@@ -153,9 +153,21 @@ _EMERGENCY_TRANSFER_REPLY = {
 }
 
 _INITIAL_GREETING = (
-    "Welcome to VoxMed AI. If this is a medical emergency, say emergency to connect directly with "
-    "our human receptionist. Otherwise, please choose your language: say English, Hindi, Kannada, or Telugu."
+    "Welcome to VoxMed AI. If this is a medical emergency, press 0 or say emergency to connect directly with "
+    "our human receptionist. Press 1 or say English. Hindi ke liye 2 dabaye ya Hindi boliye. "
+    "Kannada gaagi 3 otti athava Kannada heli. Telugu kosam 4 nokkandi leda Telugu cheppandi."
 )
+
+_DTMF_PATTERN = re.compile(
+    r"^(?:\[?\s*(?:dtmf|keypad|digit|pressed|user\s+pressed)\s*[:=-]?\s*)?([0-9])\s*[#*]?\s*\]?[\s.,!?]*$",
+    re.IGNORECASE,
+)
+
+
+def _extract_dtmf_digit(text: str) -> str | None:
+    """Extract a single 0-9 keypad digit from Bolna DTMF payloads like '2', '2#', or '[DTMF: 2]'."""
+    m = _DTMF_PATTERN.match((text or "").strip())
+    return m.group(1) if m else None
 
 _LANG_ONLY_PATTERN = re.compile(
     r"^(?:i\s+want|select|choose|speak|in|please|press|number|option)?\s*"
@@ -293,8 +305,13 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
             return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
         return _INITIAL_GREETING, None
 
-    # 1. Detect or update caller language
-    sess.language, sess.lang_code = _detect_language(user_text, sess.language, sess.lang_code)
+    # 1. Normalize Bolna DTMF keypad input (e.g. '2#', '[DTMF: 2]', '0#')
+    dtmf_digit = _extract_dtmf_digit(user_text)
+    clean_input = dtmf_digit if dtmf_digit is not None else user_text
+
+    # Detect or update caller language (only map digits 1-4 to language during Stage 1!)
+    if sess.stage == "language" or dtmf_digit is None:
+        sess.language, sess.lang_code = _detect_language(clean_input, sess.language, sess.lang_code)
     if sess.dm is not None:
         sess.dm.memory.language = sess.language
 
@@ -311,14 +328,14 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
         logger.info("Bolna call already completed — sending goodbye/hangup | session=%s | text=%r", sess.session_id, user_text)
         return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
 
-    # 3. Immediate Tier-1 Emergency Check (at ANY stage -> transfer to human receptionist!)
-    if _EMERGENCY_PATTERN.search(user_text) or user_text.strip() in ("0", "zero"):
+    # 3. Immediate Tier-1 Emergency Check (Press 0 or say Emergency at ANY stage -> transfer to human receptionist!)
+    if _EMERGENCY_PATTERN.search(user_text) or clean_input in ("0", "zero"):
         logger.info("Bolna emergency triggered -> receptionist transfer | session=%s | text=%r", sess.session_id, user_text)
         sess.completed = True
         return _EMERGENCY_TRANSFER_REPLY.get(sess.lang_code, _EMERGENCY_TRANSFER_REPLY["en"]), "transfer"
 
     # 4. Farewell before any flow started
-    if sess.dm is None and _FAREWELL_ONLY_PATTERN.search(user_text) and not resolve_hospital(user_text):
+    if sess.dm is None and _FAREWELL_ONLY_PATTERN.search(user_text) and not resolve_hospital(clean_input):
         sess.completed = True
         return _GOODBYE_SUFFIX.get(sess.lang_code, _GOODBYE_SUFFIX["en"]), "hangup"
 
@@ -328,16 +345,16 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
 
     # 6. STAGE 1: Language selection (asks Hospital in chosen language next)
     if sess.stage == "language":
-        matched_hosp = resolve_hospital(user_text)
+        # Note: digits 1-4 in Stage 1 are ALWAYS language choices, not hospital IDs!
+        matched_hosp = None if dtmf_digit is not None else resolve_hospital(user_text)
         if matched_hosp:
             # Caller already named a hospital in Turn 1 — advance straight into Stage 2/3!
             sess.stage = "hospital"
-        elif _LANG_ONLY_PATTERN.match(user_text) or _EXPLICIT_LANG_CHOICE.search(user_text) or re.search(r"[\u0900-\u097F\u0C00-\u0C7F\u0C80-\u0CFF]", user_text):
+        elif dtmf_digit in ("1", "2", "3", "4") or _LANG_ONLY_PATTERN.match(clean_input) or _EXPLICIT_LANG_CHOICE.search(clean_input) or re.search(r"[\u0900-\u097F\u0C00-\u0C7F\u0C80-\u0CFF]", user_text):
             sess.stage = "hospital"
-            # If caller spoke a medical need in native script right away (not just a language word), remember it!
-            if not _LANG_ONLY_PATTERN.match(user_text):
+            if dtmf_digit is None and not _LANG_ONLY_PATTERN.match(clean_input):
                 sess.pending_utterance = user_text
-            logger.info("Bolna language selected | session=%s | lang=%s", sess.session_id, sess.language)
+            logger.info("Bolna language selected | session=%s | lang=%s | dtmf=%s", sess.session_id, sess.language, dtmf_digit)
             return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
         else:
             # Caller jumped straight into a medical symptom in English without naming a hospital
@@ -345,9 +362,9 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
             sess.pending_utterance = user_text
             return _ASK_HOSPITAL_PROMPT.get(sess.lang_code, _ASK_HOSPITAL_PROMPT["en"]), None
 
-    # 7. STAGE 2: Hospital resolution before starting ConversationOrchestrator
+    # 7. STAGE 2: Hospital resolution (supports keypad 1/2/3 OR spoken hospital name!)
     if sess.dm is None:
-        matched_hosp = resolve_hospital(user_text)
+        matched_hosp = resolve_hospital(clean_input)
         if matched_hosp:
             sess.hospital_id = matched_hosp["id"]
             sess.hospital_name = matched_hosp["name"]
@@ -358,14 +375,14 @@ async def _handle_bolna_turn(sess: _BolnaSession, user_text: str) -> tuple[str, 
                 hospital_name=sess.hospital_name,
             )
             logger.info(
-                "Bolna hospital resolved | session=%s | hospital=%s (id=%s) | lang=%s",
-                sess.session_id, sess.hospital_name, sess.hospital_id, sess.language,
+                "Bolna hospital resolved | session=%s | hospital=%s (id=%s) | lang=%s | dtmf=%s",
+                sess.session_id, sess.hospital_name, sess.hospital_id, sess.language, dtmf_digit,
             )
             if sess.pending_utterance:
                 combined = sess.pending_utterance
                 sess.pending_utterance = None
                 reply = await sess.dm.process(combined)
-            elif _HOSPITAL_ONLY_PATTERN.match(user_text):
+            elif dtmf_digit is not None or _HOSPITAL_ONLY_PATTERN.match(clean_input):
                 return sess.dm.get_greeting(lang_code=sess.lang_code), None
             else:
                 reply = await sess.dm.process(user_text)

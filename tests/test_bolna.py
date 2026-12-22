@@ -260,3 +260,54 @@ def test_bolna_language_first_and_emergency_transfer_tool(client):
     assert choice["message"]["tool_calls"][0]["function"]["name"] == "transfer_call"
 
 
+def test_bolna_dtmf_keypad_language_hospital_and_emergency(client):
+    # Turn 1: Caller presses 2# (Hindi) on phone keypad -> Hindi hospital menu (NOT Manipal Hospital!)
+    r1 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_dtmf_1",
+            "messages": [{"role": "user", "content": "2#"}],
+        },
+    )
+    assert r1.status_code == 200
+    reply1 = r1.json()["choices"][0]["message"]["content"]
+    assert "1 दबाएं" in reply1 and "2 दबाएं" in reply1 and "3 दबाएं" in reply1
+
+    # Turn 2: Caller presses [DTMF: 3] (Fortis Hospital) -> Fortis Hospital Hindi greeting (stays Hindi, NOT Kannada!)
+    r2 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_dtmf_1",
+            "messages": [
+                {"role": "user", "content": "2#"},
+                {"role": "assistant", "content": reply1},
+                {"role": "user", "content": "[DTMF: 3]"},
+            ],
+        },
+    )
+    assert r2.status_code == 200
+    reply2 = r2.json()["choices"][0]["message"]["content"]
+    assert "Fortis Hospital" in reply2
+    assert "स्वागत" in reply2
+
+    # Emergency via keypad 0#
+    transfer_tools = [{"type": "function", "function": {"name": "transfer_call", "parameters": {}}}]
+    r0 = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "voxmed-ai",
+            "stream": False,
+            "call_id": "bolna_dtmf_0",
+            "tools": transfer_tools,
+            "messages": [{"role": "user", "content": "0#"}],
+        },
+    )
+    assert r0.status_code == 200
+    assert r0.json()["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "transfer_call"
+
+
+
